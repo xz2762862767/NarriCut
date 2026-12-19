@@ -477,7 +477,7 @@ public class MainActivity extends Activity {
                 o.put("settings", Settings.load(MainActivity.this).toJson());
                 o.put("history", HistoryStore.loadJson(MainActivity.this));
                 o.put("engine", FilmEngine.get(MainActivity.this).getState());
-                o.put("version", "1.0.0");
+                o.put("version", "2.0.0");
                 o.put("sdk", Build.VERSION.SDK_INT);
                 JSONArray voices = new JSONArray();
                 String[] ids = new String[]{LocalTts.VOICE_MELO, LocalTts.VOICE_CHAOWEN, LocalTts.VOICE_SYSTEM};

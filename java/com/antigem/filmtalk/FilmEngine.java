@@ -199,15 +199,28 @@ public final class FilmEngine {
                 asrNote = e.getMessage() == null ? "原声识别不可用" : e.getMessage();
                 timedSegments = new ArrayList<>();
             }
-            final boolean timedMode = timedSegments != null && !timedSegments.isEmpty();
+            boolean hasSpeech = timedSegments != null && !timedSegments.isEmpty();
             int transcriptChars = 0;
-            if (timedMode) for (SpeechExtractor.Segment sg : timedSegments) transcriptChars += sg.text == null ? 0 : sg.text.length();
+            long speechMs = 0;
+            if (hasSpeech) {
+                for (SpeechExtractor.Segment sg : timedSegments) {
+                    if (sg == null) continue;
+                    transcriptChars += sg.text == null ? 0 : sg.text.length();
+                    if (sg.endMs > sg.startMs) speechMs += (sg.endMs - sg.startMs);
+                }
+            }
+            // 只有「非短视频 + 原声台词足够密」时才整段直接采用原声文案；
+            // 短视频（<=25 秒）或原声很少的视频自动进入「画面智能解说」，根据画面场景自动配完整解说词，效果更好。
+            boolean denseSpeech = hasSpeech && transcriptChars >= 12 && speechMs >= analyzeDurMs * 32 / 100;
+            final boolean timedMode = denseSpeech && targetSec > 25;
             if (timedMode) {
                 emitProgress(0, 12, "已识别视频原声 " + transcriptChars + " 字（" + timedSegments.size() + " 句），将直接作为解说词并按原时间轴同步");
+            } else if (hasSpeech) {
+                emitProgress(0, 12, "这是短视频 / 原声台词较少，自动进入画面智能解说，根据视频画面自动配解说词");
             } else if (!asrNote.isEmpty()) {
-                emitProgress(0, 12, "原声识别不可用，改为画面分析 + 看点提示生成解说");
+                emitProgress(0, 12, "原声识别不可用，改为画面智能解说（画面场景 + 看点提示）");
             } else {
-                emitProgress(0, 12, "视频里没有识别到清晰人声，改为画面分析 + 看点提示生成解说");
+                emitProgress(0, 12, "视频里没有清晰人声，自动进入画面智能解说，根据视频画面配解说词");
             }
             checkCancelled();
 
@@ -283,19 +296,29 @@ public final class FilmEngine {
             }
 
             // ---------- 阶段 1：解说文案
-            //   · 识别到原声台词：解说词 = 视频原声文案本身（不添加任何串词/模板句），并带原时间戳
-            //   · 没有原声台词：才使用画面场景 + 补充看点生成解说
+            //   · 长视频且原声台词充足：解说词 = 视频原声文案本身（不添加任何串词/模板句），并带原时间戳
+            //   · 短视频 / 无原声 / 原声很少：根据画面场景 + 补充看点自动生成完整解说词（智能匹配氛围风格）
+            String scriptStyle = style;
+            if (!timedMode && analysis != null) {
+                int snowBeats = 0;
+                for (VideoAnalyzer.Beat b : analysis.beats) if (b.snow) snowBeats++;
+                // 雪景 + 双人玩闹这类画面，如果用户还停留在默认悬疑 / 热血风格，自动改用走心温情，更贴合画面氛围
+                if (snowBeats * 2 > analysis.beats.size()
+                        && (ScriptEngine.STYLE_HYPE.equals(style) || ScriptEngine.STYLE_SUSPENSE.equals(style))) {
+                    scriptStyle = ScriptEngine.STYLE_WARM;
+                }
+            }
             JSONObject script;
             if (timedMode) {
                 emitProgress(1, 34, "正在整理视频原声文案（只保留视频里说的话，不添加串词）…");
-                script = ScriptEngine.generateFromTranscript(timedSegments, style);
+                script = ScriptEngine.generateFromTranscript(timedSegments, scriptStyle);
             } else {
                 if (!hint.trim().isEmpty()) {
-                    emitProgress(1, 34, "正在结合你的看点提示与画面场景，生成精准解说文案…");
+                    emitProgress(1, 34, "正在结合视频画面场景与你的看点提示，自动生成解说文案…");
                 } else {
-                    emitProgress(1, 34, "正在根据画面场景与实测语速，生成影视解说文案…");
+                    emitProgress(1, 34, "正在根据视频画面场景（人物 / 雪景 / 互动 / 节奏），自动生成解说文案…");
                 }
-                script = ScriptEngine.generate(analysis, targetSec, style, hint, "", charsPerSec);
+                script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec);
             }
             checkCancelled();
             JSONArray segsJson = script.optJSONArray("segments");
@@ -340,8 +363,8 @@ public final class FilmEngine {
             scriptEv.put("tags", script.optJSONArray("tags"));
             scriptEv.put("segments", segsJson);
             scriptEv.put("analysis", script.optJSONObject("analysis"));
-            scriptEv.put("styleName", script.optString("styleName", ScriptEngine.styleName(style)));
-            scriptEv.put("styleKey", style);
+            scriptEv.put("styleName", script.optString("styleName", ScriptEngine.styleName(scriptStyle)));
+            scriptEv.put("styleKey", scriptStyle);
             scriptEv.put("hintUsed", script.optInt("hintUsed", 0));
             scriptEv.put("sourceScript", script.optString("sourceScript", ""));
             scriptEv.put("sourceChars", script.optInt("sourceChars", 0));
@@ -451,7 +474,7 @@ public final class FilmEngine {
             VideoItem item = new VideoItem();
             item.id = "ft" + now + "_" + (int) (Math.random() * 900 + 100);
             item.title = title;
-            item.style = ScriptEngine.styleName(style);
+            item.style = ScriptEngine.styleName(scriptStyle);
             item.voice = LocalTts.displayName(usedVoice);
             item.summary = script.optString("summary", "");
             item.sourceScript = script.optString("sourceScript", "");

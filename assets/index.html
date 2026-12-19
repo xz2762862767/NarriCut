@@ -18,7 +18,7 @@
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M5 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7z" fill="#1A1206"/><path d="M10 9.2v5.6l4.8-2.8L10 9.2z" fill="#FFB648"/><path d="M7.5 20h9" stroke="#FFB648" stroke-width="1.8" stroke-linecap="round"/></svg>
       </div>
       <div class="brand-text">
-        <div class="brand-name">NarriCut <span class="brand-tag">v1.0.0</span></div>
+        <div class="brand-name">NarriCut <span class="brand-tag">v2.0.0</span></div>
         <div class="brand-sub">纯离线 · 无 API · 永久免费</div>
       </div>
     </div>
@@ -276,7 +276,7 @@
       <div class="card engine-card">
         <div class="engine-row">
           <div class="engine-ic">📝</div>
-          <div class="engine-txt"><b>视频原声台词识别</b><span>内置离线 Paraformer 中文语音识别：有原声台词时直接作为解说词（不加串词），并记录每句在原视频中的时间位置</span></div>
+          <div class="engine-txt"><b>视频原声台词识别</b><span>内置离线 SenseVoice 中文语音识别：长视频原声充足时直接作为解说词（不加串词）并按原时间轴同步；短视频/原声少时自动改用画面智能解说</span></div>
           <span class="engine-ok">已就绪</span>
         </div>
         <div class="engine-row">
@@ -314,11 +314,10 @@
       <div class="card guide-card">
         <div class="guide-title">💡 出片小贴士</div>
         <ul>
-          <li><b>有原声台词时：</b>先离线识别视频里的原声文案，识别出什么就解说对应内容——直接采用原声文案本身，不添加“先看原声 / 原声里说 / 注意这句台词”等任何串词，也不掺入本地模板句；每句按它在原视频中的时间位置同步配音和字幕。</li>
-          <li><b>没有台词 / 只有音乐：</b>识别不到清晰人声时，才改用画面场景分析（人物、城市高楼、人海人群、自然草木等）和「补充看点」里的片名、人物、剧情来生成解说。</li>
-          <li><b>字幕与画面同步：</b>每句解说按原视频对应时间点开始播放，字幕跟随配音实际起止时间显示；如果配音比原句略长，下一句自动顺延 50ms，不会互相重叠。</li>
+          <li><b>长视频 + 原声充足时：</b>先离线识别视频里的原声文案，识别出什么就解说对应内容——直接采用原声文案本身，不添加任何串词，也不掺入本地模板句；每句按它在原视频中的时间位置微调配音语速并同步字幕。</li>
+          <li><b>短视频 / 没有台词 / 原声很少：</b>自动进入画面智能解说，根据视频画面自动配完整解说词：能识别雪景、双人温馨互动、城市高楼、人海人群、自然草木等场景，雪地玩闹类短视频还会自动匹配走心温情氛围，不再生硬套用悬疑或热血文案。</li>
+          <li><b>画面与字幕：</b>成片只保留底部居中的解说字幕，<b>不再显示顶部标题卡、水印或任何角标</b>；长视频原声模式下每句按原视频时间点落位，配音过长时下一句仅顺延 50ms。</li>
           <li><b>长视频处理：</b>支持最长 3 分钟完整解说，自动提高抽帧密度并按实测语速规划段数；超过 3 分钟默认精剪前 3 分钟，也可手动选 30 / 45 / 60 / 90 秒快速出片。长视频耗时较久，请保持 App 在前台。</li>
-          <li><b>画面与字幕：</b>成片使用干净深色渐变背景，不叠加原画面虚影；字幕按屏幕中心直接绘制在半透明底板中，固定在画面下方居中，不再偏左或被裁切。</li>
           <li><b>保存与分享：</b>成片先保存在作品库；点「保存相册」后可在系统相册 <code>Movies/NarriCut</code> 找到，也可直接分享。</li>
         </ul>
       </div>
@@ -326,7 +325,7 @@
       <div class="card guide-card about-card">
         <div class="guide-title">ℹ️ 关于</div>
         <ul>
-          <li><b>版本：</b><span id="aboutVersion">v1.0.0</span> · 开源软件 · 无大模型 · 无云端请求</li>
+          <li><b>版本：</b><span id="aboutVersion">v2.0.0</span> · 开源软件 · 无大模型 · 无云端请求</li>
           <li><b>开源组件：</b>sherpa-onnx（Apache-2.0）、Kotlin 标准库（Apache-2.0）</li>
           <li><b>语音模型：</b>MeloTTS 中文模型（MIT）、Piper Chaowen 中文模型（CC0）、Paraformer 中文语音识别模型</li>
           <li><b>说明：</b>本 App 不调用大模型，而是用「离线语音识别（提取视频原声文案）+ 画面场景分析 + 你填写的看点」来组织解说词，尽量让每句话都对得上视频内容。</li>

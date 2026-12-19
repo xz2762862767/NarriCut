@@ -34,7 +34,7 @@
 
   window.Native = {
     getBootstrap: function () {
-      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '1.0.0', sdk: 34 });
+      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '2.0.0', sdk: 34 });
     },
     saveSettings: function (json) {
       settings = JSON.parse(json);

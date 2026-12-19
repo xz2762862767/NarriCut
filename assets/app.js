@@ -555,7 +555,7 @@
     } else if (ev.sourceChars > 0) {
       badges.push('已识别原声 ' + ev.sourceChars + ' 字');
     } else {
-      badges.push('未检测到清晰人声 · 按画面场景解说');
+      badges.push('画面智能解说 · 自动匹配氛围');
     }
     if (ev.hintUsed > 0) badges.push('已结合 ' + ev.hintUsed + ' 条看点');
     if (ev.charsPerSec) badges.push('实测语速 ' + ev.charsPerSec + ' 字/秒');

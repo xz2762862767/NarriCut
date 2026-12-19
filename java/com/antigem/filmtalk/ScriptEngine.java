@@ -158,6 +158,8 @@ public final class ScriptEngine {
         reg(s, "city", "高楼一排排压过来，整座城市都像藏着秘密。", "画面里全是钢筋森林，压迫感直接拉满。", "城市天际线一出来，故事格局一下就大了。");
         reg(s, "citycrowd", "高楼底下是人山人海，这阵仗一看就不简单。", "整座城市和人群一起铺开，压迫感直接拉满。", "楼群越高、人海越密，画面里的悬念就越重。");
         reg(s, "nature", "镜头掠过成片草木，画面一下安静了下来。", "山野和绿意铺开，气氛反而更让人心里发紧。");
+        reg(s, "snow", "白茫茫的雪地里，两个人的身影格外显眼。", "雪还在下，故事已经在这片白色里悄悄开场。", "雪地干净得像一张白纸，画面里的人却一点都不安静。");
+        reg(s, "sweet", "两个人凑在一起，气氛轻松得不像话。", "一个眼神、一个动作，默契全写在画面里。", "没有剑拔弩张，画面里全是藏不住的亲近。");
         reg(s, "dark", "光线压得很低，气氛一下就沉了下来。", "暗调画面里，连呼吸都像被放轻了。");
         reg(s, "bright", "画面一下亮了起来，可气氛反而更不对劲。", "光线越通透，藏在背后的秘密就越刺眼。");
         reg(s, "closeup", "镜头给到特写，一个眼神就全是戏。", "所有的情绪，都写在了这张脸上。");
@@ -199,6 +201,8 @@ public final class ScriptEngine {
         reg(s, "city", "高楼林立，气势直接铺满整个屏幕！", "这座城市的天际线，一出场就是大片感！", "楼群一路铺到天边，格局瞬间打开！");
         reg(s, "citycrowd", "高楼林立、人山人海，这画面气势直接封神！", "看看这人群和天际线，排面直接拉满！", "城市加人海，视觉冲击力直接顶满！");
         reg(s, "nature", "绿意铺满画面，呼吸感一下就出来了！", "镜头掠过山野，格局和气势同时拉满！");
+        reg(s, "snow", "雪地里的快乐直接拉满，隔着屏幕都跟着笑！", "白雪配笑脸，这一段甜度直接爆表！", "冰天雪地也挡不住这波热闹，气氛直接起飞！");
+        reg(s, "sweet", "两个人一同框，快乐和甜度一起拉满！", "这互动太有爱了，气氛直接甜到冒泡！", "一个敢闹一个愿陪，这默契直接拉满！");
         reg(s, "dark", "暗场压下来，像暴风雨前的最后一秒！", "光线越暗，藏着的爆发力就越强！");
         reg(s, "bright", "画面瞬间点亮，气势也跟着冲了起来！", "光线全开，这一下亮得让人热血上头！");
         reg(s, "closeup", "特写给到位，眼神里全是杀气！", "一个特写，气场直接压满屏幕！");
@@ -239,6 +243,8 @@ public final class ScriptEngine {
         reg(s, "city", "高楼之间，藏着无数普通人的烟火日常。", "城市很大，镜头却把目光留在了这一刻。", "万家灯火背后，都是认真生活的模样。");
         reg(s, "citycrowd", "城市很大，人海很挤，每个人都在奔赴自己的生活。", "高楼之下人来人往，热闹里全是烟火气。", "人海里的一眼，往往就是故事的开头。");
         reg(s, "nature", "风穿过草木，时间好像也跟着慢了下来。", "满眼绿意里，藏着最治愈的安静。");
+        reg(s, "snow", "雪落了一地，两个人的笑闹把冬天都暖化了。", "白茫茫的雪地里，最简单的快乐最让人心动。", "雪色很冷，可画面里的笑声是热的。");
+        reg(s, "sweet", "两个人在一起，连空气都变得甜甜的。", "不用一句台词，一个动作就藏着满满在乎。", "最好的陪伴，大概就是陪你把雪玩成童话。");
         reg(s, "dark", "夜色温柔地落下来，心事也藏进了暗处。", "光线暗下来，情绪反而更清楚了。");
         reg(s, "bright", "光线暖融融的，连时间都像慢了下来。", "画面亮起来的那一刻，心也跟着软了。");
         reg(s, "closeup", "镜头靠得很近，每一丝情绪都看得清。", "一个眼神停留，胜过千言万语。");
@@ -280,6 +286,8 @@ public final class ScriptEngine {
         reg(s, "city", "这楼多得，我数到一半就放弃了。", "好家伙，这城市建模是真不省钱。", "高楼一栋接一栋，开发商看了都得鼓掌。");
         reg(s, "citycrowd", "好家伙，这人也太多了，全城的人是不是都来了？", "高楼配人海，这阵仗我属实是没见过。", "楼上住满、楼下站满，这地方是真热闹。");
         reg(s, "nature", "这绿树青山的，一秒从大片切到养生节目。", "风景是真好，就是主角可能还在路上。");
+        reg(s, "snow", "好家伙，雪地里这是玩的哪一出，幼稚又好笑！", "一个敢扔，一个敢躲，这雪仗打得很有默契。", "雪下得挺认真，这俩玩得更认真。");
+        reg(s, "sweet", "这俩人凑一块儿，画风立马就变欢乐了。", "一个敢闹，一个愿陪，这默契真没谁了。", "雪地里的快乐，果然简单又上头。");
         reg(s, "dark", "画面一黑，我差点以为手机没电了。", "这光线暗得，悬念倒是给我拉满了。");
         reg(s, "bright", "画面突然一亮，好家伙，终于舍得开灯了！", "这光线足的，情绪一下就看清楚了。");
         reg(s, "closeup", "大特写直接怼脸上，细节全藏不住了！", "这表情管理，建议直接截下来当表情包。");
@@ -321,6 +329,8 @@ public final class ScriptEngine {
         reg(s, "city", "画面用大量垂直线条，把城市的高度和秩序感拉满。", "注意远处的楼群透视，空间纵深一下被打开了。", "建筑形成重复的几何节奏，城市感非常明确。");
         reg(s, "citycrowd", "远景把高楼和人群压进同一个画框，规模感一下就出来了。", "垂直线条加密集人群，画面信息量直接拉满。", "高处是城市天际线，低处是人海，空间层次很清楚。");
         reg(s, "nature", "绿色占据画面主色，视觉上天然带着放松感。", "大景别加自然色，镜头在强调空间的呼吸感。");
+        reg(s, "snow", "大面积的白色让画面显得干净，人物动作成了视觉中心。", "低饱和的雪景做背景，人物一下子就被凸显出来。", "雪地把环境色压到最低，红色和暖色衣服自然成为亮点。");
+        reg(s, "sweet", "双人同框形成互动，画面重心自然落在两人之间。", "镜头把两个人放在一起，关系感一眼就能读出来。", "动作和视线互相呼应，画面的情绪就立住了。");
         reg(s, "dark", "暗部占了大面积，画面天然带着压迫和未知。", "低调布光把信息藏了起来，悬念也就有了。");
         reg(s, "bright", "高调画面让一切变得通透，细节无处可藏。", "亮度被拉高之后，画面情绪反而更直接了。");
         reg(s, "closeup", "镜头推到特写，人物情绪被放大到极致。", "景别骤然收紧，观众的视线没有别的去处。");
@@ -671,7 +681,9 @@ public final class ScriptEngine {
                         if (line == null) {
                             // 相关场景句也全用过了：只在当前画面确实具备的场景池里循环复用，避开上一句
                             String[] tries;
-                            if (b.crowd && b.city) tries = new String[]{"citycrowd", "crowd", "city"};
+                            if (b.snow) tries = b.faces >= 2 ? new String[]{"snow", "sweet"} : new String[]{"snow"};
+                            else if (isSweetBeat(b)) tries = new String[]{"sweet"};
+                            else if (b.crowd && b.city) tries = new String[]{"citycrowd", "crowd", "city"};
                             else if (b.crowd) tries = new String[]{"crowd", "citycrowd"};
                             else if (b.city) tries = new String[]{"city", "citycrowd"};
                             else if (b.nature) tries = new String[]{"nature"};
@@ -782,15 +794,24 @@ public final class ScriptEngine {
     }
 
     private static boolean isSceneCategory(String cat) {
-        return "citycrowd".equals(cat) || "crowd".equals(cat) || "city".equals(cat) || "nature".equals(cat);
+        return "citycrowd".equals(cat) || "crowd".equals(cat) || "city".equals(cat) || "nature".equals(cat)
+                || "snow".equals(cat) || "sweet".equals(cat);
     }
 
     private static String[] sceneAlternates(String cat) {
         if ("citycrowd".equals(cat)) return new String[]{"crowd", "city"};
         if ("crowd".equals(cat)) return new String[]{"citycrowd", "city"};
         if ("city".equals(cat)) return new String[]{"citycrowd", "crowd"};
+        if ("snow".equals(cat)) return new String[]{"generic"};
+        if ("sweet".equals(cat)) return new String[]{"generic"};
         if ("nature".equals(cat)) return new String[]{"generic"};
         return new String[0];
+    }
+
+    /** 明亮、低能量、两人同框：更像温馨 / 甜宠互动，而不是对峙；用更贴合的画面句。 */
+    private static boolean isSweetBeat(VideoAnalyzer.Beat b) {
+        return b.faces >= 2 && !b.snow && !b.city && !b.crowd && b.brightness > 0.50f
+                && b.motion < 0.58f && b.score < 0.70f;
     }
 
     private static String pickTailFrom(String[] tails, int remain, Set<String> used, Random rnd, int tolerance) {
@@ -826,8 +847,12 @@ public final class ScriptEngine {
 
     private static String chooseCategory(VideoAnalyzer.Beat b, VideoAnalyzer.Result an, String lastCat) {
         String cat;
-        // 先按可解释的场景标签选句：人海 / 城市高楼 / 城市+人海 / 自然草木，保证解说内容贴着画面
-        if (b.crowd && b.city) {
+        // 先按可解释的场景标签选句：雪景 / 温馨双人 / 人海 / 城市高楼 / 城市+人海 / 自然草木，保证解说内容贴着画面
+        if (b.snow) {
+            cat = "snow";
+        } else if (isSweetBeat(b)) {
+            cat = "sweet";
+        } else if (b.crowd && b.city) {
             cat = "citycrowd";
         } else if (b.crowd) {
             cat = "crowd";
@@ -853,8 +878,9 @@ public final class ScriptEngine {
             else if (b.motion < 0.26f) cat = "slow";
             else cat = "noFace";
         }
-        if (cat.equals(lastCat) && !"highlight".equals(cat)) {
-            // 连续两段出现同一类画面：优先用通用推进句，避免复读
+        if (cat.equals(lastCat) && !"highlight".equals(cat) && !isSceneCategory(cat)) {
+            // 连续两段出现同一类非场景画面：优先用通用推进句，避免复读；
+            // 场景类（雪景 / 城市 / 人海 / 温馨双人等）有多句可选，保持贴着画面继续讲
             if (!"generic".equals(lastCat)) return "generic";
         }
         return cat;
@@ -950,7 +976,9 @@ public final class ScriptEngine {
 
     private static String describeBeat(VideoAnalyzer.Beat b) {
         StringBuilder sb = new StringBuilder();
-        if (b.crowd && b.city) sb.append("城市高楼 · 人海");
+        if (b.snow) sb.append("雪景冬日");
+        else if (isSweetBeat(b)) sb.append("双人互动 · 温馨");
+        else if (b.crowd && b.city) sb.append("城市高楼 · 人海");
         else if (b.crowd) sb.append("人海人群");
         else if (b.city) sb.append("城市高楼");
         else if (b.nature) sb.append("自然草木");

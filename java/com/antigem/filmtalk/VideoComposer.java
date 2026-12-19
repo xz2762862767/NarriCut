@@ -321,7 +321,7 @@ public final class VideoComposer {
             GLES20.glGenTextures(1, t, 0);
             titleTex = t[0];
             setup2DTexture(titleTex);
-            buildTitle(title == null ? "" : title.trim());
+            // 画面不再显示标题卡 / 水印，标题只用于 App 作品库展示
             updateCue(-1);
         }
 
@@ -341,23 +341,11 @@ public final class VideoComposer {
         private void drawBase(Canvas c) {
             overlayBmp.eraseColor(0);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            // 顶部轻微压暗
-            p.setShader(new LinearGradient(0, 0, 0, H * 0.30f, 0x8C000000, 0x00000000, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, W, H * 0.30f, p);
-            // 底部轻微压暗（现在是干净的深色背景，不再用重复画面做虚化底）
-            p.setShader(new LinearGradient(0, H * 0.60f, 0, H,
+            // 只保留底部轻微压暗来托住字幕；顶部不再压暗，也不绘制任何水印或标题卡，画面保持干净
+            p.setShader(new LinearGradient(0, H * 0.62f, 0, H,
                     new int[]{0x00000000, 0x40000000, 0x99000000},
                     new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, H * 0.60f, W, H, p);
-            // 右上角小水印
-            TextPaint wm = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-            wm.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-            wm.setTextSize(27f * u);
-            wm.setColor(0x99FFFFFF);
-            wm.setTextAlign(Paint.Align.RIGHT);
-            wm.setShadowLayer(4f * u, 0, 2f * u, 0x99000000);
-            float margin = (vertical ? 48f : 44f) * u;
-            c.drawText("NarriCut · 本地解说", W - margin, (vertical ? 64f : 58f) * u, wm);
+            c.drawRect(0, H * 0.62f, W, H, p);
         }
 
         private StaticLayout buildLayout(String text, TextPaint paint) {
@@ -822,19 +810,10 @@ public final class VideoComposer {
         drawBitmap(pBmp, fullBitmap, bgTex, 1f);
         // 2. 主画面：保持原始比例，清晰居中（竖屏略偏上）
         drawExternal(pExt, mainQuad, stMatrix, extTex, 0f, 0f);
-        // 3. 字幕 / 渐变 / 水印
+        // 3. 字幕（只有底部居中字幕，不再叠加标题卡和任何水印）
         overlay.updateCue(cueIdx);
         drawBitmap(pBmp, fullBitmap, overlay.overlayTex, 1f);
-        // 4. 标题卡（前 3.3 秒，淡入淡出）
-        long tMs = ptsUs / 1000L;
-        float ta = 0f;
-        if (tMs < 3300) {
-            if (tMs < 280) ta = tMs / 280f;
-            else if (tMs < 2750) ta = 1f;
-            else ta = Math.max(0f, (3300f - tMs) / 550f);
-        }
-        if (ta > 0.001f) drawBitmap(pBmp, fullBitmap, overlay.titleTex, ta);
-        // 5. 底部进度条
+        // 4. 底部进度条
         drawSolid(pSolid, barBg, 1f, 1f, 1f, 0.22f);
         float prog = Math.max(0f, Math.min(1f, ptsUs / (o.totalMs * 1000f)));
         if (prog > 0.001f) {

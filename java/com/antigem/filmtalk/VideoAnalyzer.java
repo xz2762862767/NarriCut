@@ -47,6 +47,7 @@ public final class VideoAnalyzer {
         public boolean city;      // 高楼 / 城市天际线
         public boolean crowd;     // 人海 / 人群
         public boolean nature;    // 草木 / 自然场景
+        public boolean snow;      // 白雪 / 明亮低饱和冬日场景
         public float audio;       // 该节拍平均响度（0..1）
         public float audioPeak;
         public float score;       // 高能程度（0..1）
@@ -77,6 +78,7 @@ public final class VideoAnalyzer {
                 o.put("city", city);
                 o.put("crowd", crowd);
                 o.put("nature", nature);
+                o.put("snow", snow);
             } catch (Exception ignored) {}
             return o;
         }
@@ -400,6 +402,10 @@ public final class VideoAnalyzer {
                     || (beat.neutral > 0.34f && beat.vertRatio > 0.56f && beat.detail > 0.40f));
             beat.crowd = beat.skin > 0.055f && beat.faceRatio < 0.06f
                     && !(maxFaces >= 2 && beat.faceRatio > 0.07f);
+            // 雪景 / 冬日：整体明亮、颜色偏白偏冷、中性灰白占比高、画面细节不会太密
+            beat.snow = !beat.crowd && !beat.city && !beat.nature
+                    && beat.brightness > 0.62f && beat.colorfulness < 0.27f
+                    && beat.neutral > 0.32f && beat.warmth < 0.10f && beat.detail < 0.55f;
             beat.faces = maxFaces;
             beat.faceFrames = ff;
             beat.faceRatio = maxFaceRatio;
