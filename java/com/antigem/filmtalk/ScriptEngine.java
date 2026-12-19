@@ -1,0 +1,977 @@
+package com.antigem.filmtalk;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+
+/**
+ * 纯本地解说文案引擎（不调用大模型、不联网）。
+ * 依据 VideoAnalyzer 给出的画面/声音特征（人脸、明暗、色彩、节奏、响度、场景切换、高能点），
+ * 按影视解说的叙事结构（钩子 → 推进 → 高能 → 收尾）选择与画面匹配的句式；
+ * 支持用户填写「本段看点 / 剧情提示」，把人物、剧情和看点精准写进解说词；
+ * 并结合校准后的配音语速自动控制段数与字数，让成片时长与目标时长对齐。
+ */
+public final class ScriptEngine {
+    private ScriptEngine() {}
+
+    public static final String STYLE_SUSPENSE = "suspense";
+    public static final String STYLE_FUNNY = "funny";
+    public static final String STYLE_HYPE = "hype";
+    public static final String STYLE_WARM = "warm";
+    public static final String STYLE_SCIENCE = "science";
+
+    /** 用来校准当前音色 / 语速的示范句（约 18 字，与解说句长度接近）。 */
+    public static final String CALIB_TEXT = "注意看，接下来这一段，信息量直接拉满。";
+
+    /** 每段理想字数（模板句子 + 补充短句后的平均值）。 */
+    private static final float IDEAL_CHARS_PER_SEG = 24.5f;
+    private static final int MAX_SEGMENTS = 48;
+
+    public static String styleName(String key) {
+        if (STYLE_FUNNY.equals(key)) return "搞笑吐槽";
+        if (STYLE_HYPE.equals(key)) return "热血燃向";
+        if (STYLE_WARM.equals(key)) return "走心温情";
+        if (STYLE_SCIENCE.equals(key)) return "镜头拉片";
+        return "爆款悬疑";
+    }
+
+    public static String styleMood(String key) {
+        if (STYLE_FUNNY.equals(key)) return "轻松搞笑";
+        if (STYLE_HYPE.equals(key)) return "热血激昂";
+        if (STYLE_WARM.equals(key)) return "温暖治愈";
+        if (STYLE_SCIENCE.equals(key)) return "理性拆解";
+        return "悬疑紧张";
+    }
+
+    // ------------------------------------------------------------------ 时长 / 段数规划（结合实测语速）
+
+    private static float clampRate(float cps) {
+        if (cps < 3f) return 5.0f;
+        if (cps > 9f) return 9.0f;
+        return cps;
+    }
+
+    private static int overheadMs(int n) {
+        return 140 + 160 * Math.max(0, n - 1) + 450;
+    }
+
+    private static float styleDensity(String styleKey) {
+        return (STYLE_FUNNY.equals(styleKey) || STYLE_HYPE.equals(styleKey)) ? 1.12f : 1.0f;
+    }
+
+    public static int segmentCount(int targetSeconds) {
+        return segmentCount(targetSeconds, STYLE_SUSPENSE, 5.0f);
+    }
+
+    public static int segmentCount(int targetSeconds, String styleKey) {
+        return segmentCount(targetSeconds, styleKey, 5.0f);
+    }
+
+    /**
+     * 根据目标时长与「实测配音语速（字/秒，含标点）」计算需要多少段，保证解说不至于太短或太长。
+     */
+    public static int segmentCount(int targetSeconds, String styleKey, float charsPerSec) {
+        float rate = clampRate(charsPerSec);
+        int sec = Math.max(3, targetSeconds);
+        int n = Math.round(sec / 4.6f * styleDensity(styleKey));
+        n = Math.max(2, Math.min(MAX_SEGMENTS, n));
+        for (int it = 0; it < 3; it++) {
+            int speechMs = Math.max(1000, sec * 1000 - overheadMs(n));
+            int chars = Math.round(speechMs / 1000f * rate);
+            int n2 = Math.round(chars / IDEAL_CHARS_PER_SEG);
+            n2 = Math.max(2, Math.min(MAX_SEGMENTS, n2));
+            if (n2 == n) break;
+            n = n2;
+        }
+        return n;
+    }
+
+    public static int targetChars(int targetSeconds) {
+        return targetChars(targetSeconds, STYLE_SUSPENSE, 5.0f);
+    }
+
+    public static int targetChars(int targetSeconds, String styleKey) {
+        return targetChars(targetSeconds, styleKey, 5.0f);
+    }
+
+    /** 解说词目标总字数（含标点）：扣除开头/段间/结尾停顿后，按实测语速估算。 */
+    public static int targetChars(int targetSeconds, String styleKey, float charsPerSec) {
+        int n = segmentCount(targetSeconds, styleKey, charsPerSec);
+        int sec = Math.max(3, targetSeconds);
+        int speechMs = Math.max(1000, sec * 1000 - overheadMs(n));
+        return Math.max(12, Math.round(speechMs / 1000f * clampRate(charsPerSec)));
+    }
+
+    // ------------------------------------------------------------------ 风格句库
+
+    private static final class StyleDef {
+        String[] hook;
+        String[] closing;
+        String[] tails;
+        String[] hintHook;
+        String[] hintBody;
+        String[] hintBodyHi;
+        String[] titles = new String[6];
+        final HashMap<String, String[]> pools = new HashMap<>();
+        String[] generic() { return pools.get("generic"); }
+    }
+
+    private static final HashMap<String, StyleDef> STYLES = new HashMap<>();
+
+    private static void reg(StyleDef d, String key, String... lines) {
+        d.pools.put(key, lines);
+    }
+
+    static {
+        // ------------------------------------------------------------ 爆款悬疑
+        StyleDef s = new StyleDef();
+        s.hook = new String[]{
+                "注意看，接下来这一段，信息量直接拉满。",
+                "千万别眨眼，真正的好戏，现在才开场。",
+                "这一段，我劝你千万别开倍速。",
+                "开局就不对劲，越往后看越让人后背发凉。"
+        };
+        s.closing = new String[]{
+                "看到最后才明白，真正的后劲，才刚刚开始。",
+                "故事停在这一秒，可悬念已经留在了心里。",
+                "如果是你，这个结局你会怎么选？",
+                "关注我，下一条继续带你看懂好片。"
+        };
+        s.tails = new String[]{"悬念一下就起来了。", "细节直接拉满。", "越看越不对劲。", "信息量有点大。",
+                "千万别走神。", "好戏还在后头。", "气氛瞬间绷紧。", "这里全是伏笔。", "每一秒都有用。"};
+        s.hintHook = new String[]{"先看这一段：", "先说背景：", "故事是这样的："};
+        s.hintBody = new String[]{"剧情推进到这里：", "再看这一段：", "注意这个细节：", "接下来，"};
+        s.hintBodyHi = new String[]{"高能来了！", "注意，转折来了："};
+        s.titles = new String[]{"别眨眼，好戏才刚开始", "暗夜之下，悬念才刚刚开始", "两个人同框的那一刻，故事失控了",
+                "镜头一切，故事彻底变了味", "注意看，高能反转就在这一秒", "这一段的后劲，比想象中更大"};
+        reg(s, "cut", "紧接着镜头猛地一转，新场景直接砸到眼前。", "画面一切，节奏瞬间就变了。", "镜头突然切走，故事也翻开了新的一页。");
+        reg(s, "highlight", "注意，高能来了！画面和配乐同时顶满！", "全片最炸裂的一下，就在这一秒！", "这一幕，直接把悬念推到了顶点！", "看到这里，心跳是不是也跟着加快了？");
+        reg(s, "twoFaces", "两个人正面同框，空气里全是火药味。", "镜头把两个人框在一起，故事开始失控。", "谁都不肯退一步，对峙感直接拉满。");
+        reg(s, "crowd", "镜头拉开，密密麻麻的人群铺满整个画面。", "人海一眼望不到头，场面大得有点吓人。", "画面里全是攒动的人影，压迫感扑面而来。");
+        reg(s, "city", "高楼一排排压过来，整座城市都像藏着秘密。", "画面里全是钢筋森林，压迫感直接拉满。", "城市天际线一出来，故事格局一下就大了。");
+        reg(s, "citycrowd", "高楼底下是人山人海，这阵仗一看就不简单。", "整座城市和人群一起铺开，压迫感直接拉满。", "楼群越高、人海越密，画面里的悬念就越重。");
+        reg(s, "nature", "镜头掠过成片草木，画面一下安静了下来。", "山野和绿意铺开，气氛反而更让人心里发紧。");
+        reg(s, "dark", "光线压得很低，气氛一下就沉了下来。", "暗调画面里，连呼吸都像被放轻了。");
+        reg(s, "bright", "画面一下亮了起来，可气氛反而更不对劲。", "光线越通透，藏在背后的秘密就越刺眼。");
+        reg(s, "closeup", "镜头给到特写，一个眼神就全是戏。", "所有的情绪，都写在了这张脸上。");
+        reg(s, "oneFace", "主角再次入画，节奏也跟着稳了下来。", "画面里只有一个人，却怎么看都不简单。");
+        reg(s, "noFace", "镜头没有急着交代人物，环境先把气氛拉满。", "画面先交给了环境，安静得让人心里发紧。");
+        reg(s, "slow", "节奏慢了下来，安静得像在憋一个大招。", "镜头稳稳停住，空气仿佛都凝固了。");
+        reg(s, "fast", "画面快速切换，每一次转场都在加速心跳。", "剪辑越来越快，根本不给人喘息的机会。");
+        reg(s, "loud", "配乐突然顶了上来，情绪瞬间被推到顶点。", "音效一响，整个气氛立刻紧绷起来。");
+        reg(s, "color", "色调浓烈又压抑，故事的张力一下就出来了。", "冷暖撞在一起，画面里全是说不出的情绪。");
+        reg(s, "generic", "可就在下一秒，故事突然拐了个弯。", "你以为这就完了？更绝的还在后面。", "看似平静的画面，其实处处都是伏笔。",
+                "细节一个接一个，根本不敢分神。", "镜头没有多说一句话，却什么都交代了。");
+        STYLES.put(STYLE_SUSPENSE, s);
+
+        // ------------------------------------------------------------ 热血燃向
+        s = new StyleDef();
+        s.hook = new String[]{
+                "燃起来了！这一段，建议直接戴耳机看！",
+                "高能预警！接下来的每一秒都别错过！",
+                "节奏拉满，这一段一开场就不给人喘息！",
+                "这一下太炸了，全程高能没有尿点！"
+        };
+        s.closing = new String[]{
+                "这一段的燃点，值得你再看三遍！",
+                "关注我，下一条继续高能输出！",
+                "爽感拉满，看到最后的都赚到了！",
+                "别急着划走，高光才刚刚开始！"
+        };
+        s.tails = new String[]{"爽感直接拉满！", "节奏直接顶到最满！", "燃点瞬间被彻底引爆！", "根本不给人喘息！",
+                "气势直接拉满！", "高能持续输出！", "看得人热血上头！", "这一下真的太炸了！", "帅到没朋友！"};
+        s.hintHook = new String[]{"先一句话说清看点：", "高能预警！", "先把气氛烘到这儿："};
+        s.hintBody = new String[]{"紧接着，", "再看这一波：", "节奏拉满：", "重点来了："};
+        s.hintBodyHi = new String[]{"高能爆发！", "太顶了！"};
+        s.titles = new String[]{"节奏拉满，看到最后太燃了", "暗场蓄力，下一秒彻底爆发", "正面硬刚，气势直接拉满",
+                "全程高能，根本停不下来", "高能预警！这一段直接封神", "这一段，建议戴耳机再看一遍"};
+        reg(s, "cut", "镜头猛地一切，新的战场直接打开！", "画面一转，节奏立刻提速！", "下一幕一出来，气势直接换了！");
+        reg(s, "highlight", "就是现在，全片最燃的一幕炸开了！", "这一下太顶了，情绪直接冲上巅峰！", "注意看，高光时刻正式到来！", "全场最强的一击，直接封神！");
+        reg(s, "twoFaces", "两个人正面硬刚，气势谁也不让谁！", "同框就是对决，压迫感直接拉满！", "眼神一对上，火药味瞬间就炸了！");
+        reg(s, "crowd", "看看这人山人海的阵仗，场面直接拉满！", "人潮一眼望不到边，这排面太顶了！", "这么多人同框，气势直接冲出屏幕！");
+        reg(s, "city", "高楼林立，气势直接铺满整个屏幕！", "这座城市的天际线，一出场就是大片感！", "楼群一路铺到天边，格局瞬间打开！");
+        reg(s, "citycrowd", "高楼林立、人山人海，这画面气势直接封神！", "看看这人群和天际线，排面直接拉满！", "城市加人海，视觉冲击力直接顶满！");
+        reg(s, "nature", "绿意铺满画面，呼吸感一下就出来了！", "镜头掠过山野，格局和气势同时拉满！");
+        reg(s, "dark", "暗场压下来，像暴风雨前的最后一秒！", "光线越暗，藏着的爆发力就越强！");
+        reg(s, "bright", "画面瞬间点亮，气势也跟着冲了起来！", "光线全开，这一下亮得让人热血上头！");
+        reg(s, "closeup", "特写给到位，眼神里全是杀气！", "一个特写，气场直接压满屏幕！");
+        reg(s, "oneFace", "主角稳稳站住，气场全开！", "一个人撑起全场，这状态太顶了！");
+        reg(s, "noFace", "镜头先给环境蓄力，下一秒就要彻底爆发！", "还没看到人物，张力已经先拉满了！");
+        reg(s, "slow", "节奏先收一下，这是在为爆发蓄力！", "安静只是假象，下一秒就要炸！");
+        reg(s, "fast", "镜头连切，节奏快得让人心跳加速！", "画面高速推进，爽感一波接一波！");
+        reg(s, "loud", "配乐一响，整个人瞬间就燃起来了！", "鼓点砸下来的那一刻，情绪直接起飞！");
+        reg(s, "color", "色彩全开，画面冲击力直接拉满！", "光影撞在一起，热血感一下就出来了！");
+        reg(s, "generic", "紧接着，局势再次升级！", "更猛的操作，还在后面！", "这节奏，根本停不下来！", "每一步都踩在爽点上！", "别眨眼，爆发就在下一秒！");
+        STYLES.put(STYLE_HYPE, s);
+
+        // ------------------------------------------------------------ 走心温情
+        s = new StyleDef();
+        s.hook = new String[]{
+                "有些故事，不需要台词，一个镜头就够了。",
+                "慢下来看，这一段藏着最戳人的温柔。",
+                "如果这一刻能停住，你希望停在谁身边？",
+                "别急着划走，这是一个会让人安静下来的片段。"
+        };
+        s.closing = new String[]{
+                "有些画面不用解释，懂的人自然会懂。",
+                "愿每一个认真生活的人，都被温柔以待。",
+                "把这一刻留在心里，我们下一条再见。",
+                "时间会带走很多，但有些瞬间一直都在。"
+        };
+        s.tails = new String[]{"温柔藏在细节里。", "情绪一下涌上来。", "时间像慢了下来。", "看一眼就记住了。",
+                "心也跟着软了。", "这一刻值得留住。", "后劲真的很足。", "越品越有味道。", "安静又有力量。"};
+        s.hintHook = new String[]{"这个故事讲的是：", "先把故事说给你听：", "这一段，说的是："};
+        s.hintBody = new String[]{"慢慢看，", "故事走到这里：", "再看这一刻：", "镜头没有说出口的是："};
+        s.hintBodyHi = new String[]{"最戳人的是：", "就在这一刻："};
+        s.titles = new String[]{"慢下来，才看得见这份温柔", "夜色里，藏着说不出口的心事", "并肩的那一刻，什么都懂了",
+                "镜头慢慢走，故事慢慢留", "这一幕，看懂的人都会沉默", "有些故事，一个眼神就够了"};
+        reg(s, "cut", "镜头轻轻一转，故事换了一个呼吸。", "画面慢慢铺开，情绪也跟着沉了下来。", "下一幕出来，时间像被拉长了一点。");
+        reg(s, "highlight", "最戳人的一刻来了，连呼吸都跟着轻了。", "就是这一秒，所有情绪一下涌了上来。", "这一幕不吵不闹，却最让人破防。", "原来最动人的话，都藏在这一眼里。");
+        reg(s, "twoFaces", "两个人静静同框，很多话都不用说了。", "并肩站在一起，就是最让人安心的画面。", "那一刻，他们谁也没有先移开视线。");
+        reg(s, "crowd", "人海之中，每个人都带着自己的故事。", "镜头扫过人群，热闹里藏着各自的悲欢。", "那么多人擦肩而过，总有一个身影让人停住目光。");
+        reg(s, "city", "高楼之间，藏着无数普通人的烟火日常。", "城市很大，镜头却把目光留在了这一刻。", "万家灯火背后，都是认真生活的模样。");
+        reg(s, "citycrowd", "城市很大，人海很挤，每个人都在奔赴自己的生活。", "高楼之下人来人往，热闹里全是烟火气。", "人海里的一眼，往往就是故事的开头。");
+        reg(s, "nature", "风穿过草木，时间好像也跟着慢了下来。", "满眼绿意里，藏着最治愈的安静。");
+        reg(s, "dark", "夜色温柔地落下来，心事也藏进了暗处。", "光线暗下来，情绪反而更清楚了。");
+        reg(s, "bright", "光线暖融融的，连时间都像慢了下来。", "画面亮起来的那一刻，心也跟着软了。");
+        reg(s, "closeup", "镜头靠得很近，每一丝情绪都看得清。", "一个眼神停留，胜过千言万语。");
+        reg(s, "oneFace", "一个人安静入画，故事就有了温度。", "镜头守在这里，像是在等一个答案。");
+        reg(s, "noFace", "镜头先停在风景里，却全是说不出口的情绪。", "画面慢下来，安静反而装下了最多的心事。");
+        reg(s, "slow", "镜头慢慢停住，把这一刻留给了我们。", "节奏缓下来，连风都像在轻轻叹气。");
+        reg(s, "fast", "画面动了起来，平静终于被打破。", "节奏忽然加快，故事也开始转弯。");
+        reg(s, "loud", "音乐轻轻涌上来，情绪一下就有了形状。", "旋律响起的那一刻，眼眶忽然就热了。");
+        reg(s, "color", "色调暖暖的，像一段舍不得忘掉的回忆。", "光影很轻，却把情绪照得很亮。");
+        reg(s, "generic", "再回头看一眼，细节里全是温柔。", "有些答案，不用说出口也能明白。", "时间往前走，故事也慢慢有了回音。",
+                "越安静的画面，越容易让人想起什么。", "这一刻很短，却足够记很久。");
+        STYLES.put(STYLE_WARM, s);
+
+        // ------------------------------------------------------------ 搞笑吐槽
+        s = new StyleDef();
+        s.hook = new String[]{
+                "好家伙，这一开场就把我看精神了！",
+                "不是，这段画面的信息量是不是有点大？",
+                "别眨眼，我怕你一笑就错过名场面。",
+                "这段一出来，我直接坐直了。"
+        };
+        s.closing = new String[]{
+                "好家伙，这一趟真没白看。",
+                "笑完记得缓一缓，我们下一条继续。",
+                "关注我，下一条继续带你快乐看片。",
+                "看完别憋着，评论区告诉我你笑了没。"
+        };
+        s.tails = new String[]{"我直接看乐了。", "这谁顶得住啊？", "笑点来得太突然。", "属实没想到。",
+                "信息量有点大。", "建议倒回去再看。", "这波真不亏。", "我反正是服了。", "多少有点离谱。"};
+        s.hintHook = new String[]{"好家伙，这段讲的是：", "先交代一下：", "不是，这段的设定是："};
+        s.hintBody = new String[]{"结果你猜怎么着？", "再看这一段：", "重点来了：", "紧接着，"};
+        s.hintBodyHi = new String[]{"名场面来了：", "好家伙，"};
+        s.titles = new String[]{"这一段的信息量，实在有点大", "画面一暗，我差点以为手机没电", "这俩人一同框，事情就不简单",
+                "好家伙，这转场比翻书还快", "看到最后直接给我整不会了", "这一段，建议配饭一起看"};
+        reg(s, "cut", "镜头说切就切，一点心理准备都不给！", "下一秒直接换场，我的脑子还没跟上！", "好家伙，这转场比翻书还快！");
+        reg(s, "highlight", "来了来了，名场面它真的来了！", "等一下，这一下也太离谱了吧！", "这波操作，直接把我整不会了！", "好家伙，这一幕信息量直接爆表！");
+        reg(s, "twoFaces", "两个人一对视，气氛瞬间就不对劲了。", "同框就同框，怎么还自带火药味呢？", "这俩人站一起，故事肯定不简单。");
+        reg(s, "crowd", "好家伙，这人也太多了吧，排队都排到城外了！", "一眼望过去全是人头，密集恐惧症都要犯了！", "这人山人海的，全城的人是不是都请假了？");
+        reg(s, "city", "这楼多得，我数到一半就放弃了。", "好家伙，这城市建模是真不省钱。", "高楼一栋接一栋，开发商看了都得鼓掌。");
+        reg(s, "citycrowd", "好家伙，这人也太多了，全城的人是不是都来了？", "高楼配人海，这阵仗我属实是没见过。", "楼上住满、楼下站满，这地方是真热闹。");
+        reg(s, "nature", "这绿树青山的，一秒从大片切到养生节目。", "风景是真好，就是主角可能还在路上。");
+        reg(s, "dark", "画面一黑，我差点以为手机没电了。", "这光线暗得，悬念倒是给我拉满了。");
+        reg(s, "bright", "画面突然一亮，好家伙，终于舍得开灯了！", "这光线足的，情绪一下就看清楚了。");
+        reg(s, "closeup", "大特写直接怼脸上，细节全藏不住了！", "这表情管理，建议直接截下来当表情包。");
+        reg(s, "oneFace", "镜头就盯着这一个人，看来事情不简单。", "一个人也能撑住全场，这气场可以啊。");
+        reg(s, "noFace", "镜头先拍起了风景，主角该不会还在路上吧？", "空镜先来一段，我猜下一秒有人要出场。");
+        reg(s, "slow", "节奏突然慢下来，我猜是在憋什么大招。", "镜头先稳住了，可我的好奇心没稳住。");
+        reg(s, "fast", "这剪辑速度，我眨一下眼都怕跟不上。", "画面一个接一个，信息量直接往脸上砸。");
+        reg(s, "loud", "配乐一响，我就知道事情要闹大了。", "这音效一出来，气氛瞬间就不一样了。");
+        reg(s, "color", "这色调也太会了，氛围感直接拿捏。", "颜色一浓，故事的味道就出来了。");
+        reg(s, "generic", "本来以为就这？结果下一秒直接打脸。", "看到这儿我只想说：编剧真会玩。", "别急，好戏通常都在后头。",
+                "这节奏，属实是把期待值拉满了。", "我话放这儿，后面肯定还有事。");
+        STYLES.put(STYLE_FUNNY, s);
+
+        // ------------------------------------------------------------ 镜头拉片
+        s = new StyleDef();
+        s.hook = new String[]{
+                "别只看热闹，这一段的镜头语言其实很讲究。",
+                "先别划走，用几十秒带你看懂这段画面。",
+                "同样一段视频，看懂光线和剪辑就完全不一样。",
+                "这一段值得逐帧看，细节比想象中多。"
+        };
+        s.closing = new String[]{
+                "看懂这些细节，再刷一遍就完全不一样了。",
+                "关注我，下一条继续拆解好镜头。",
+                "好画面经得起回看，好故事也是。",
+                "把方法记住，下次你也能一眼看穿镜头。"
+        };
+        s.tails = new String[]{"这是第一个细节。", "剪辑点卡得很准。", "构图很有讲究。", "情绪被精准托起。",
+                "信息密度很高。", "画面层次很清楚。", "这里值得回看。", "导演意图很明显。", "声音也参与了叙事。"};
+        s.hintHook = new String[]{"先用一句话说清背景：", "先交代这段的来龙去脉：", "看之前先记住一点："};
+        s.hintBody = new String[]{"结合画面看：", "再看这一处：", "注意这个细节：", "从内容上看：", "接着往下看：", "内容推进到这里："};
+        s.hintBodyHi = new String[]{"最关键的来了：", "重点看这里："};
+        s.titles = new String[]{"别只看热闹，这段镜头很讲究", "暗部怎么用，这一段给了答案", "双人同框，构图里全是信息",
+                "看懂剪辑点，才算真的看明白", "高光镜头，为什么偏偏是这一秒", "同样一段视频，会看的人看这些"};
+        reg(s, "cut", "这里出现了一个明显的切换点，节奏被重新校准。", "镜头在这里断开，时间和空间同时换了轨道。", "注意这个转场，故事的信息被重新排列了。");
+        reg(s, "highlight", "画面和声音同时到达峰值，这是典型的情绪爆点。", "这里的剪辑密度明显升高，注意力被牢牢抓住。", "所有铺垫都在这一刻汇合，这就是高光镜头。", "短短一秒里，画面和节奏同时完成了爆发。");
+        reg(s, "twoFaces", "双人同框，视线形成对冲，关系张力一眼可见。", "两个人被放进同一个画框里，对比感立刻出来了。");
+        reg(s, "crowd", "远景把人群压缩成密集纹理，规模感一下就出来了。", "俯拍视角下，人群成了画面的节奏和气势。", "镜头用大景别交代数量，个体变小、场面变大。");
+        reg(s, "city", "画面用大量垂直线条，把城市的高度和秩序感拉满。", "注意远处的楼群透视，空间纵深一下被打开了。", "建筑形成重复的几何节奏，城市感非常明确。");
+        reg(s, "citycrowd", "远景把高楼和人群压进同一个画框，规模感一下就出来了。", "垂直线条加密集人群，画面信息量直接拉满。", "高处是城市天际线，低处是人海，空间层次很清楚。");
+        reg(s, "nature", "绿色占据画面主色，视觉上天然带着放松感。", "大景别加自然色，镜头在强调空间的呼吸感。");
+        reg(s, "dark", "暗部占了大面积，画面天然带着压迫和未知。", "低调布光把信息藏了起来，悬念也就有了。");
+        reg(s, "bright", "高调画面让一切变得通透，细节无处可藏。", "亮度被拉高之后，画面情绪反而更直接了。");
+        reg(s, "closeup", "镜头推到特写，人物情绪被放大到极致。", "景别骤然收紧，观众的视线没有别的去处。");
+        reg(s, "oneFace", "单人镜头把注意力集中到一个主体上。", "画面里只有一个人，视线自然被牢牢锁住。");
+        reg(s, "noFace", "镜头先不交代人物，环境本身就成了叙事者。", "环境镜头先交代空间，情绪在安静里慢慢铺开。");
+        reg(s, "slow", "节奏放缓，通常是在给观众留出消化的时间。", "镜头停得越久，画面里的信息就越值得琢磨。");
+        reg(s, "fast", "切换频率加快，剪辑在用节奏推高紧张感。", "短时间内连续给画面，注意力被持续拉扯。");
+        reg(s, "loud", "声音能量在这一段明显抬升，情绪随之被托起。", "配乐进入得很准，正好踩在情绪转折上。");
+        reg(s, "color", "色彩饱和度偏高，画面的情绪表达更外放。", "冷暖色调形成对比，视觉层次一下就清楚了。");
+        reg(s, "generic", "把画面和声音放在一起看，意图就清楚多了。", "真正决定质感的，往往就是这些不起眼的细节。", "镜头没有多余的交代，每一秒都在推进。",
+                "看懂这一层，再看原片会有完全不同的感受。", "这里的信息量不大，但每一处都有作用。", "再看这一处，信息就串起来了。");
+        STYLES.put(STYLE_SCIENCE, s);
+    }
+
+    // ------------------------------------------------------------------ 看点提示解析
+
+    /** 把用户填写的看点/剧情提示拆成短句，方便均匀分布到解说词里。 */
+    public static List<String> parseHint(String hint) {
+        List<String> out = new ArrayList<>();
+        if (hint == null) return out;
+        String s = hint.replace("\r", "\n").replace("\n", "。").trim();
+        if (s.isEmpty()) return out;
+        String[] parts = s.split("[。！？!?；;，,、]+");
+        for (String raw : parts) {
+            String p = raw.trim();
+            while (p.startsWith("“") || p.startsWith("「") || p.startsWith("\"") || p.startsWith("《")) {
+                if (p.startsWith("《")) break; // 书名号保留
+                p = p.substring(1).trim();
+            }
+            while (p.endsWith("”") || p.endsWith("」") || p.endsWith("\"")) p = p.substring(0, p.length() - 1).trim();
+            if (p.length() < 2) continue;
+            // 过长的分句按 24 字左右拆开，保证一句话能自然读完
+            while (p.length() > 26) {
+                int cut = 24;
+                out.add(p.substring(0, cut).trim());
+                p = p.substring(cut).trim();
+            }
+            if (p.length() >= 2) out.add(p);
+            if (out.size() >= 10) break;
+        }
+        return out;
+    }
+
+    private static String stripEndPunct(String s) {
+        String t = s == null ? "" : s.trim();
+        while (t.length() > 0 && "。！？!?；;，,、…".indexOf(t.charAt(t.length() - 1)) >= 0) {
+            t = t.substring(0, t.length() - 1).trim();
+        }
+        return t;
+    }
+
+    // ------------------------------------------------------------------ 视频原声文案解析
+
+    private static final String[] SRC_HOOK = {
+            "先听原声：", "原声台词提到：", "视频里说得明白：", "先看视频里的原声："
+    };
+    private static final String[] SRC_BODY = {
+            "原声里说：", "顺着台词看：", "台词讲得很清楚：", "再听这一句：", "原声继续：", "注意这句台词："
+    };
+    private static final String[] SRC_BODY_HI = {
+            "高能处的原声：", "最抓人的一句：", "关键时刻的台词："
+    };
+    private static final String[] SRC_CLOSING = {
+            "最后这句原声很点题：", "收尾这句台词：", "记住最后这句："
+    };
+
+    /**
+     * 把语音识别得到的「视频原声文案」拆成适合穿插解说的短句。
+     * 识别文本可能没有标点，会按长度和常见虚词位置做温和切分，并过滤“谢谢观看”等识别噪声。
+     */
+    public static List<String> parseSourceScript(String source) {
+        List<String> out = new ArrayList<>();
+        if (source == null) return out;
+        String s = source.replace("\r", "\n").replace("\n", "，").trim();
+        if (s.isEmpty()) return out;
+        String[] parts = s.split("[。！？!?；;，,、]+");
+        for (String raw : parts) {
+            String p = raw.replace("\"", "").replace("“", "").replace("”", "").trim();
+            p = p.replaceAll("^[\\-—~～·]+", "").trim();
+            if (p.length() < 4) continue;
+            if (p.matches("^[嗯啊哦呃唉呀哈噢喔]+$")) continue;
+            if (p.matches("^(这个|那个|然后|就是|所以说|对不对|你知道吗)+$")) continue;
+            // 识别文本常常没有标点：只有超过 34 字才切分，尽量保留完整语义，避免把一句话切碎
+            while (p.length() > 34) {
+                int cut = -1;
+                int bestDist = 999;
+                // 在 9~28 字范围内找最靠近 17 字的“新分句开头”（人称 / 转折 / 时间词），在它前面切开
+                for (int pos = 8; pos <= 28 && pos < p.length() - 6; pos++) {
+                    if (isClauseStart(p, pos)) {
+                        int dist = Math.abs(pos - 17);
+                        if (dist < bestDist) { bestDist = dist; cut = pos; }
+                    }
+                }
+                if (cut < 8) cut = Math.min(p.length() - 6, 18);
+                String head = p.substring(0, cut).trim();
+                if (head.length() >= 4) out.add(head);
+                p = p.substring(cut).trim();
+                if (out.size() >= 14) break;
+            }
+            if (p.length() >= 4) out.add(p);
+            if (out.size() >= 14) break;
+        }
+        return out;
+    }
+
+    private static boolean isClauseStart(String p, int pos) {
+        if (pos <= 0 || pos >= p.length()) return false;
+        char c = p.charAt(pos);
+        if ("他她它我你但而".indexOf(c) >= 0) return true;
+        String t = p.substring(pos);
+        return t.startsWith("结果") || t.startsWith("于是") || t.startsWith("然后") || t.startsWith("最后")
+                || t.startsWith("下一秒") || t.startsWith("对面") || t.startsWith("此时") || t.startsWith("镜头")
+                || t.startsWith("可是") || t.startsWith("但是") || t.startsWith("不过") || t.startsWith("然而")
+                || t.startsWith("这一") || t.startsWith("那");
+    }
+
+    private static boolean hasHan(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0x4e00 && c <= 0x9fff) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ 原声文案直接成稿（带时间轴）
+
+    /**
+     * 当视频里识别到清晰原声时：解说词直接采用原声文案本身，不添加“先看原声 / 原声里说 / 注意这句台词”等任何串词，
+     * 也不掺入本地模板句；每句保留它在原视频里的 startMs / endMs，供配音按原时间轴对齐。
+     */
+    public static JSONObject generateFromTranscript(List<SpeechExtractor.Segment> timed, String styleKey) throws Exception {
+        if (timed == null || timed.isEmpty()) throw new Exception("没有识别到可用的视频原声文案");
+        if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
+        StyleDef def = STYLES.get(styleKey);
+        JSONArray segs = new JSONArray();
+        StringBuilder full = new StringBuilder();
+        StringBuilder display = new StringBuilder();
+        int count = 0;
+        for (int i = 0; i < timed.size(); i++) {
+            SpeechExtractor.Segment sg = timed.get(i);
+            if (sg == null) continue;
+            String line = cleanVoice(sg.text);
+            if (line.isEmpty()) continue;
+            JSONObject so = new JSONObject();
+            so.put("voice", line);
+            so.put("screen", "视频原声");
+            so.put("startMs", Math.max(0, sg.startMs));
+            so.put("endMs", Math.max(sg.startMs + 300, sg.endMs));
+            segs.put(so);
+            if (display.length() > 0) display.append("\n");
+            display.append(line);
+            full.append(line);
+            count++;
+        }
+        if (count == 0) throw new Exception("没有识别到可用的视频原声文案");
+
+        String title = null;
+        for (int i = 0; i < segs.length() && title == null; i++) {
+            String h = stripEndPunct(segs.optJSONObject(i).optString("voice", ""));
+            char last = h.length() > 0 ? h.charAt(h.length() - 1) : ' ';
+            boolean dangling = "的了着过在把被让给和跟与对向从到为是有个张只他她它我你".indexOf(last) >= 0;
+            boolean badStart = h.matches("^(嗯|啊|哦|呃|喂|你好|大家好|今天|然后|这个|那个|你|我|他|她).*");
+            if (!dangling && !badStart && h.length() >= 5 && h.length() <= 14 && hasHan(h) && h.indexOf('《') < 0) {
+                title = h;
+            }
+        }
+        if (title == null || title.isEmpty()) title = def.titles[0];
+
+        JSONObject out = new JSONObject();
+        out.put("title", title);
+        out.put("summary", "解说词自动取自视频原声台词，不添加串词与模板句，并按原时间轴同步 · 共 " + count + " 句 / " + full.length() + " 字");
+        out.put("mood", styleMood(styleKey));
+        JSONArray tags = new JSONArray();
+        tags.put("#影视解说");
+        tags.put("#" + styleName(styleKey));
+        tags.put("#原声文案");
+        out.put("tags", tags);
+        out.put("segments", segs);
+        out.put("script", display.toString());
+        out.put("styleKey", styleKey);
+        out.put("styleName", styleName(styleKey));
+        out.put("hintUsed", 0);
+        out.put("sourceUsed", count);
+        out.put("sourceScript", full.toString());
+        out.put("sourceChars", full.length());
+        out.put("timed", true);
+        out.put("targetSec", 0);
+        out.put("charsPerSec", 0);
+        return out;
+    }
+
+    // ------------------------------------------------------------------ 主入口
+
+    public static JSONObject generate(VideoAnalyzer.Result an, int targetSeconds, String styleKey) throws Exception {
+        return generate(an, targetSeconds, styleKey, "", "", 5.0f);
+    }
+
+    public static JSONObject generate(VideoAnalyzer.Result an, int targetSeconds, String styleKey,
+                                      String hint, float charsPerSec) throws Exception {
+        return generate(an, targetSeconds, styleKey, hint, "", charsPerSec);
+    }
+
+    /**
+     * 根据分析结果 + 用户看点提示 + 视频原声识别文案生成解说词。
+     * 返回 {title, summary, mood, tags:[], segments:[{voice, screen}], script, analysis,
+     *       styleName, styleKey, hintUsed, sourceUsed, sourceScript, sourceChars, charsPerSec}
+     *
+     * @param hint         用户填写的本段看点 / 剧情提示，可为空
+     * @param sourceScript 离线语音识别得到的视频原声台词，可为空
+     * @param charsPerSec  实测配音语速（字/秒，含标点），用于精准控制文案长度
+     */
+    public static JSONObject generate(VideoAnalyzer.Result an, int targetSeconds, String styleKey,
+                                      String hint, String sourceScript, float charsPerSec) throws Exception {
+        if (an == null || an.beats == null || an.beats.isEmpty()) throw new Exception("没有可用的画面分析结果");
+        if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
+        StyleDef def = STYLES.get(styleKey);
+        int n = an.beats.size();
+        int totalTarget = targetChars(targetSeconds, styleKey, charsPerSec);
+        int per = Math.max(10, Math.round(totalTarget / (float) n));
+
+        List<String> hintClauses = parseHint(hint);
+        List<String> sourceClauses = parseSourceScript(sourceScript);
+        String hookClause = "";
+        boolean hookFromSource = false;
+        String closingSourceClause = "";
+        Map<Integer, List<String>> hintAt = new HashMap<>();
+        Map<Integer, String> sourceAt = new HashMap<>();
+        int bodySlots = Math.max(0, n - 2);
+
+        // 1) 用户填写的看点提示优先：第一句做开场，其余均匀铺到正文
+        if (!hintClauses.isEmpty()) {
+            hookClause = hintClauses.get(0);
+            List<String> rest = hintClauses.subList(1, hintClauses.size());
+            if (bodySlots == 0) {
+                StringBuilder hb = new StringBuilder(hookClause);
+                for (String c : rest) {
+                    if (hb.length() + c.length() + 1 <= 44) hb.append("，").append(c);
+                }
+                hookClause = hb.toString();
+            } else {
+                for (int j = 0; j < rest.size(); j++) {
+                    int slot = 1 + (int) Math.floor((j + 0.5) * bodySlots / rest.size());
+                    if (slot < 1) slot = 1;
+                    if (slot > n - 2) slot = n - 2;
+                    List<String> list = hintAt.get(slot);
+                    if (list == null) { list = new ArrayList<>(); hintAt.put(slot, list); }
+                    list.add(rest.get(j));
+                }
+            }
+        }
+
+        // 2) 视频原声台词：开场优先用第一句，其余穿插进正文和收尾，让解说围绕视频本身展开
+        if (!sourceClauses.isEmpty()) {
+            int srcStart = 0;
+            if (hookClause.isEmpty()) {
+                hookClause = sourceClauses.get(0);
+                hookFromSource = true;
+                srcStart = 1;
+            }
+            // 没有看点提示时，最后一句原声留给收尾，首尾都贴着视频内容
+            int srcEnd = sourceClauses.size();
+            if (hintClauses.isEmpty() && bodySlots > 0 && sourceClauses.size() - srcStart >= 2) {
+                closingSourceClause = sourceClauses.get(sourceClauses.size() - 1);
+                srcEnd = sourceClauses.size() - 1;
+            }
+            if (bodySlots > 0 && srcEnd > srcStart) {
+                List<Integer> freeSlots = new ArrayList<>();
+                for (int s = 1; s <= n - 2; s++) if (!hintAt.containsKey(s)) freeSlots.add(s);
+                int restCount = srcEnd - srcStart;
+                int maxUse = Math.min(restCount, (int) Math.floor(freeSlots.size() * 0.70f));
+                for (int j = 0; j < maxUse; j++) {
+                    int idx = (int) Math.floor((j + 0.5) * freeSlots.size() / maxUse);
+                    if (idx < 0) idx = 0;
+                    if (idx >= freeSlots.size()) idx = freeSlots.size() - 1;
+                    sourceAt.put(freeSlots.get(idx), sourceClauses.get(srcStart + j));
+                }
+            } else if (bodySlots == 0) {
+                // 极短片段（只有开场和收尾）：把更多原声内容并入开场
+                StringBuilder hb = new StringBuilder();
+                for (int k = srcStart; k < sourceClauses.size() && k < srcStart + 2; k++) {
+                    if (hb.length() + sourceClauses.get(k).length() + 1 <= 42) {
+                        if (hb.length() > 0) hb.append("，");
+                        hb.append(sourceClauses.get(k));
+                    }
+                }
+                if (hb.length() > 0 && hookClause.length() + hb.length() + 1 <= 48) {
+                    hookClause = hookClause + "，" + hb;
+                }
+                closingSourceClause = "";
+            }
+        }
+
+        // 用视频特征做随机种子：同一段视频同一风格结果稳定，换风格则完全不同
+        long seed = 0x9E3779B9L ^ (an.durationMs * 31L) ^ (an.faceFrames * 131L) ^ (an.sceneCuts * 17L)
+                ^ ((long) Math.round(an.avgBrightness * 1000) << 7) ^ styleKey.hashCode()
+                ^ ((long) hintClauses.size() * 7919L) ^ ((long) sourceClauses.size() * 104729L);
+        Random rnd = new Random(seed);
+        Set<String> used = new HashSet<>();
+        List<String> voices = new ArrayList<>();
+        JSONArray segs = new JSONArray();
+        String prevLine = "";
+        String lastCat = "";
+
+        for (int i = 0; i < n; i++) {
+            VideoAnalyzer.Beat b = an.beats.get(i);
+            String line = null;
+            if (i == 0) {
+                if (!hookClause.isEmpty()) {
+                    line = composeHint(hookFromSource ? SRC_HOOK : def.hintHook, def.tails, hookClause, per, used, rnd);
+                }
+                if (line == null) {
+                    line = pick(def.hook, per + 2, used, rnd, true);
+                    if (line != null && line.length() < per - 4) line = appendTail(def, line, per, used, rnd);
+                }
+            } else if (i == n - 1) {
+                if (!closingSourceClause.isEmpty()) {
+                    line = composeHint(SRC_CLOSING, def.tails, closingSourceClause, per, used, rnd);
+                }
+                if (line == null) line = pick(def.closing, per + 4, used, rnd, true);
+            } else {
+                List<String> hc = hintAt.get(i);
+                if (hc != null && !hc.isEmpty()) {
+                    StringBuilder joined = new StringBuilder();
+                    for (int k = 0; k < hc.size(); k++) {
+                        if (k > 0) joined.append("，");
+                        joined.append(hc.get(k));
+                    }
+                    String[] frames = b.highlight ? def.hintBodyHi : def.hintBody;
+                    line = composeHint(frames, def.tails, joined.toString(), per, used, rnd);
+                }
+                if (line == null && sourceAt.containsKey(i)) {
+                    String sc = sourceAt.get(i);
+                    String[] frames = b.highlight ? SRC_BODY_HI : SRC_BODY;
+                    line = composeHint(frames, def.tails, sc, per, used, rnd);
+                }
+                if (line == null) {
+                    String cat = chooseCategory(b, an, lastCat);
+                    String[] pool = def.pools.get(cat);
+                    line = pick(pool, per, used, rnd, false);
+                    if (line == null && isSceneCategory(cat)) {
+                        // 场景句用完后，先在相关场景句池里轮换，而不是马上退回空泛的通用句
+                        String[] alts = sceneAlternates(cat);
+                        for (String alt : alts) {
+                            if (line != null) break;
+                            line = pick(def.pools.get(alt), per, used, rnd, false);
+                        }
+                        if (line == null) {
+                            // 相关场景句也全用过了：只在当前画面确实具备的场景池里循环复用，避开上一句
+                            String[] tries;
+                            if (b.crowd && b.city) tries = new String[]{"citycrowd", "crowd", "city"};
+                            else if (b.crowd) tries = new String[]{"crowd", "citycrowd"};
+                            else if (b.city) tries = new String[]{"city", "citycrowd"};
+                            else if (b.nature) tries = new String[]{"nature"};
+                            else tries = new String[0];
+                            for (String key : tries) {
+                                String[] sp = def.pools.get(key);
+                                if (sp == null || sp.length == 0) continue;
+                                int start = rnd.nextInt(sp.length);
+                                for (int k = 0; k < sp.length; k++) {
+                                    String cand = sp[(start + k) % sp.length];
+                                    if (!cand.equals(prevLine)) { line = cand; break; }
+                                }
+                                if (line != null) break;
+                            }
+                        }
+                    }
+                    if (line == null || line.equals(prevLine)) line = pick(def.generic(), per, used, rnd, false);
+                    if (line == null) line = pick(pool, per, new HashSet<String>(), rnd, false);
+                    lastCat = cat;
+                    if (line == null) line = "画面继续推进，信息一点一点铺开。";
+                    if (line.length() < per - 5) line = appendTail(def, line, per, used, rnd);
+                }
+            }
+            if (line == null) line = "画面继续推进，信息一点一点铺开。";
+            line = cleanVoice(line);
+            voices.add(line);
+            prevLine = line;
+
+            JSONObject so = new JSONObject();
+            so.put("voice", line);
+            so.put("screen", describeBeat(b));
+            segs.put(so);
+        }
+
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < voices.size(); i++) all.append(voices.get(i));
+
+        String title = makeTitle(def, an, hintClauses, sourceClauses, rnd);
+        JSONObject out = new JSONObject();
+        out.put("title", title);
+        StringBuilder prefix = new StringBuilder();
+        if (!hintClauses.isEmpty()) prefix.append("已结合 ").append(hintClauses.size()).append(" 条看点提示");
+        if (!sourceClauses.isEmpty()) {
+            if (prefix.length() > 0) prefix.append(" · ");
+            prefix.append("已识别原声 ").append(sourceScript == null ? 0 : sourceScript.length()).append(" 字并融入解说");
+        }
+        String summary = makeSummary(an);
+        if (prefix.length() > 0) summary = prefix + " · " + summary;
+        out.put("summary", summary);
+        out.put("mood", styleMood(styleKey));
+        JSONArray tags = new JSONArray();
+        tags.put("#影视解说");
+        tags.put("#" + styleName(styleKey));
+        tags.put("#本地生成");
+        out.put("tags", tags);
+        out.put("segments", segs);
+        out.put("script", all.toString());
+        out.put("analysis", an.toJson());
+        out.put("styleKey", styleKey);
+        out.put("styleName", styleName(styleKey));
+        out.put("hintUsed", hintClauses.size());
+        out.put("sourceUsed", sourceAt.size() + (!closingSourceClause.isEmpty() ? 1 : 0) + (hookFromSource ? 1 : 0));
+        out.put("sourceScript", sourceScript == null ? "" : sourceScript);
+        out.put("sourceChars", sourceScript == null ? 0 : sourceScript.length());
+        out.put("charsPerSec", Math.round(clampRate(charsPerSec) * 100f) / 100f);
+        return out;
+    }
+
+    private static String composeHint(String[] frames, String[] tails, String clauses, int per, Set<String> used, Random rnd) {
+        if (frames == null || frames.length == 0) return null;
+        String body = stripEndPunct(clauses);
+        if (body.isEmpty()) return null;
+        // 用户句子本身已带转折/承接词时，不再硬加“接下来，/紧接着，”之类的前缀，避免读起来别扭
+        boolean selfConnect = body.startsWith("最后") || body.startsWith("结果") || body.startsWith("然而")
+                || body.startsWith("但是") || body.startsWith("可") || body.startsWith("紧接着")
+                || body.startsWith("随后") || body.startsWith("于是") || body.startsWith("终于");
+        String prefix = "";
+        if (!selfConnect) {
+            List<Integer> avail = new ArrayList<>();
+            for (int i = 0; i < frames.length; i++) if (!used.contains(frames[i])) avail.add(i);
+            if (avail.isEmpty()) {
+                for (int i = 0; i < frames.length; i++) avail.add(i);
+            }
+            prefix = frames[avail.get(rnd.nextInt(avail.size()))];
+            used.add(prefix);
+        }
+        String line = prefix + body + "。";
+        // 看点句本身已经准确表达信息，只在明显偏短时补一句风格化短句撑满节奏
+        if (line.length() < per - 7) {
+            String tail = pickTailFrom(tails, per - line.length(), used, rnd, 6);
+            if (tail != null) {
+                used.add(tail);
+                line = line + tail;
+            }
+        }
+        return line;
+    }
+
+    /** 给偏短的模板句补一句同风格短句尾巴（只补一句，避免同一段里尾巴堆叠重复）。 */
+    private static String appendTail(StyleDef def, String line, int per, Set<String> used, Random rnd) {
+        if (def.tails == null || def.tails.length == 0) return line;
+        int remain = per - line.length();
+        if (remain < 4) return line;
+        String tail = pickTailFrom(def.tails, remain, used, rnd, 5);
+        if (tail == null) return line;
+        used.add(tail);
+        return line + tail;
+    }
+
+    private static boolean isSceneCategory(String cat) {
+        return "citycrowd".equals(cat) || "crowd".equals(cat) || "city".equals(cat) || "nature".equals(cat);
+    }
+
+    private static String[] sceneAlternates(String cat) {
+        if ("citycrowd".equals(cat)) return new String[]{"crowd", "city"};
+        if ("crowd".equals(cat)) return new String[]{"citycrowd", "city"};
+        if ("city".equals(cat)) return new String[]{"citycrowd", "crowd"};
+        if ("nature".equals(cat)) return new String[]{"generic"};
+        return new String[0];
+    }
+
+    private static String pickTailFrom(String[] tails, int remain, Set<String> used, Random rnd, int tolerance) {
+        if (tails == null || tails.length == 0) return null;
+        List<Integer> avail = new ArrayList<>();
+        for (int i = 0; i < tails.length; i++) {
+            if (used.contains(tails[i])) continue;
+            int l = tails[i].length();
+            if (l >= 4 && l <= remain + tolerance) avail.add(i);
+        }
+        if (avail.isEmpty()) {
+            // 尾巴句用完后允许循环复用（优先复用最短、最贴合的），否则长视频后半段会明显偏短
+            for (int i = 0; i < tails.length; i++) {
+                int l = tails[i].length();
+                if (l >= 4 && l <= remain + tolerance + 2) avail.add(i);
+            }
+        }
+        if (avail.isEmpty()) {
+            for (int i = 0; i < tails.length; i++) {
+                int l = tails[i].length();
+                if (l >= 4 && l <= remain + tolerance + 5) avail.add(i);
+            }
+        }
+        if (avail.isEmpty()) return null;
+        int best = avail.get(0);
+        int bestDiff = Integer.MAX_VALUE;
+        for (Integer idx : avail) {
+            int diff = Math.abs(tails[idx].length() - remain);
+            if (diff < bestDiff) { bestDiff = diff; best = idx; }
+        }
+        return tails[best];
+    }
+
+    private static String chooseCategory(VideoAnalyzer.Beat b, VideoAnalyzer.Result an, String lastCat) {
+        String cat;
+        // 先按可解释的场景标签选句：人海 / 城市高楼 / 城市+人海 / 自然草木，保证解说内容贴着画面
+        if (b.crowd && b.city) {
+            cat = "citycrowd";
+        } else if (b.crowd) {
+            cat = "crowd";
+        } else if (b.city) {
+            cat = "city";
+        } else if (b.nature) {
+            cat = "nature";
+        } else if (b.highlight) {
+            cat = "highlight";
+        } else if (b.cut) {
+            cat = "cut";
+        } else if (b.faces >= 2) {
+            cat = "twoFaces";
+        } else if (b.faces == 1) {
+            cat = b.faceRatio > 0.07f ? "closeup" : "oneFace";
+        } else {
+            // 没有检测到清晰人脸：只描述画面与声音，不臆造人物
+            if (an.hasAudio && b.audio > 0.72f) cat = "loud";
+            else if (b.motion > 0.55f) cat = "fast";
+            else if (b.brightness < 0.30f) cat = "dark";
+            else if (b.brightness > 0.68f) cat = "bright";
+            else if (b.colorfulness > 0.48f || Math.abs(b.warmth) > 0.28f) cat = "color";
+            else if (b.motion < 0.26f) cat = "slow";
+            else cat = "noFace";
+        }
+        if (cat.equals(lastCat) && !"highlight".equals(cat)) {
+            // 连续两段出现同一类画面：优先用通用推进句，避免复读
+            if (!"generic".equals(lastCat)) return "generic";
+        }
+        return cat;
+    }
+
+    private static String pick(String[] pool, int targetLen, Set<String> used, Random rnd, boolean allowRepeatCooldown) {
+        if (pool == null || pool.length == 0) return null;
+        List<Integer> candidates = new ArrayList<>();
+        for (int i = 0; i < pool.length; i++) if (!used.contains(pool[i])) candidates.add(i);
+        if (candidates.isEmpty()) {
+            if (!allowRepeatCooldown) return null;
+            for (int i = 0; i < pool.length; i++) candidates.add(i);
+        }
+        // 在未使用的句子里优先挑长度最接近目标（±3 字内），否则挑长度最接近目标的那一句
+        List<Integer> fit = new ArrayList<>();
+        for (Integer idx : candidates) {
+            int len = pool[idx].length();
+            if (len >= targetLen - 4 && len <= targetLen + 7) fit.add(idx);
+        }
+        int idx;
+        if (!fit.isEmpty()) {
+            idx = fit.get(rnd.nextInt(fit.size()));
+        } else {
+            idx = candidates.get(0);
+            int bestDiff = Integer.MAX_VALUE;
+            for (Integer c : candidates) {
+                int diff = Math.abs(pool[c].length() - targetLen);
+                if (diff < bestDiff) { bestDiff = diff; idx = c; }
+            }
+        }
+        String line = pool[idx];
+        used.add(line);
+        return line;
+    }
+
+    private static String makeTitle(StyleDef def, VideoAnalyzer.Result an, List<String> hintClauses,
+                                    List<String> sourceClauses, Random rnd) {
+        // 看点第一句足够精炼时，直接用它做标题，更贴合这支视频
+        if (hintClauses != null && !hintClauses.isEmpty()) {
+            String h = stripEndPunct(hintClauses.get(0));
+            if (h.length() >= 4 && h.length() <= 16 && !h.startsWith("片段") && !h.startsWith("这段")
+                    && !h.startsWith("主要") && !h.startsWith("讲述") && !h.startsWith("讲的")
+                    && !h.startsWith("电影") && !h.startsWith("影片") && !h.startsWith("视频")
+                    && !h.startsWith("最后") && !h.startsWith("然后") && !h.startsWith("结局")
+                    && h.indexOf('《') < 0) {
+                return h;
+            }
+        }
+        // 没有填写看点时，若原声识别第一句足够简短，也直接拿来做标题（自动来自视频内容）
+        if (sourceClauses != null && !sourceClauses.isEmpty()) {
+            String h = stripEndPunct(sourceClauses.get(0));
+            char last = h.length() > 0 ? h.charAt(h.length() - 1) : ' ';
+            boolean dangling = "的了着过在把被让给和跟与对向从到为是有个张只他她它我你".indexOf(last) >= 0;
+            if (!dangling && h.length() >= 5 && h.length() <= 12 && hasHan(h) && h.indexOf('《') < 0
+                    && !h.matches("^(嗯|啊|哦|呃|喂|你好|大家好|今天|然后|这个|那个|你|我|他|她).*")) {
+                return h;
+            }
+        }
+        int maxFaces = 0;
+        for (VideoAnalyzer.Beat b : an.beats) if (b.faces > maxFaces) maxFaces = b.faces;
+        int idx = -1;
+        if (an.highlights > 0) idx = 4;
+        else if (maxFaces >= 2) idx = 2;
+        else if (an.sceneCuts >= 3) idx = 3;
+        else if (an.avgBrightness < 0.36f) idx = 1;
+        if (idx < 0) idx = rnd.nextBoolean() ? 0 : 5;
+        String t = def.titles[Math.max(0, Math.min(def.titles.length - 1, idx))];
+        if (t.length() > 18) t = t.substring(0, 18);
+        return t;
+    }
+
+    private static String makeSummary(VideoAnalyzer.Result an) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("本地画面分析：抽检 ").append(an.sampleFrames).append(" 帧");
+        if (an.faceFrames > 0) sb.append("，人物出镜 ").append(an.faceFrames).append(" 帧");
+        sb.append("，场景切换 ").append(an.sceneCuts).append(" 处");
+        if (an.highlights > 0) {
+            sb.append("，高能点 ");
+            for (int i = 0; i < an.highlightTimesMs.size(); i++) {
+                if (i > 0) sb.append("、");
+                sb.append(fmtTime(an.highlightTimesMs.get(i)));
+            }
+        } else {
+            sb.append("，节奏整体平稳");
+        }
+        return sb.toString();
+    }
+
+    public static String fmtTime(long ms) {
+        long s = Math.max(0, Math.round(ms / 1000.0));
+        return (s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60);
+    }
+
+    private static String describeBeat(VideoAnalyzer.Beat b) {
+        StringBuilder sb = new StringBuilder();
+        if (b.crowd && b.city) sb.append("城市高楼 · 人海");
+        else if (b.crowd) sb.append("人海人群");
+        else if (b.city) sb.append("城市高楼");
+        else if (b.nature) sb.append("自然草木");
+        else if (b.faces >= 2) sb.append("双人同框");
+        else if (b.faces == 1) sb.append(b.faceRatio > 0.07f ? "人物特写" : "人物出镜");
+        else sb.append("环境镜头");
+        if (b.cut) sb.append(" · 场景切换");
+        if (b.highlight) sb.append(" · 高能");
+        if (b.brightness < 0.30f) sb.append(" · 暗调");
+        else if (b.brightness > 0.68f) sb.append(" · 亮调");
+        if (b.motion > 0.55f) sb.append(" · 快节奏");
+        if (b.audio > 0.70f) sb.append(" · 强配乐");
+        return sb.toString();
+    }
+
+    private static String cleanVoice(String v) {
+        if (v == null) return "";
+        String t = v.trim();
+        t = t.replaceAll("^\\s*(解说词?|旁白|文案|voice)\\s*[:：]\\s*", "");
+        t = t.replace("*", "").replace("#", "").replace("`", "");
+        t = t.replaceAll("\\s*\\n\\s*", "");
+        return t.trim();
+    }
+}

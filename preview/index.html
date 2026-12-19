@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0B0B10">
+<title>NarriCut · 本地影视解说</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bg-glow" aria-hidden="true"></div>
+
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M5 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7z" fill="#1A1206"/><path d="M10 9.2v5.6l4.8-2.8L10 9.2z" fill="#FFB648"/><path d="M7.5 20h9" stroke="#FFB648" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-name">NarriCut <span class="brand-tag">v1.0.0</span></div>
+        <div class="brand-sub">纯离线 · 无 API · 永久免费</div>
+      </div>
+    </div>
+    <button class="offline-pill" id="quickSettings" aria-label="查看本地引擎说明">
+      <span class="offline-dot"></span>离线可用
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- ======================= 创作 ======================= -->
+    <section id="page-create" class="page active">
+
+      <!-- 成片预览：打开 App 第一眼就能看到最新成片 / 生成进度 -->
+      <div class="card preview-card" id="previewCard">
+        <div class="preview-head">
+          <div class="ph-left">
+            <span class="live-dot" id="previewDot"></span>
+            <span class="ph-title">成片预览</span>
+            <span class="ph-state" id="previewStateText">等待生成</span>
+          </div>
+          <span class="ph-ratio" id="previewRatio">竖屏 9:16</span>
+        </div>
+
+        <div class="stage" id="heroStage">
+          <div class="stage-bg" id="heroBg"></div>
+
+          <!-- 空状态 -->
+          <div class="stage-empty" id="heroEmpty">
+            <div class="empty-reel">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3.5"/><path d="M8 5v14M16 5v14M3 9.5h5M3 14.5h5M16 9.5h5M16 14.5h5"/><path d="M11 10l3.6 2-3.6 2z" fill="currentColor" stroke="none"/></svg>
+            </div>
+            <div class="empty-title" id="heroEmptyTitle">你的解说成片会出现在这里</div>
+            <div class="empty-sub" id="heroEmptySub">上传后自动识别视频原声台词、分析画面场景，围绕视频内容写解说词、配神经网络人声、加字幕出片</div>
+            <div class="empty-chips">
+              <span>🔒 不联网</span><span>🚫 无 API Key</span><span>♾ 无限次免费</span>
+            </div>
+            <button class="primary-btn empty-btn" id="heroUploadBtn">＋ 上传视频，马上开始</button>
+            <div class="empty-foot">支持 MP4 / MOV / MKV · 建议 5 秒~3 分钟</div>
+          </div>
+
+          <!-- 生成中 -->
+          <div class="stage-progress hidden" id="heroProgress">
+            <div class="ring" id="progRing">
+              <div class="ring-inner"><span id="progPctBig">0</span><small>%</small></div>
+            </div>
+            <div class="stage-prog-kicker">LOCAL ENGINE · 本地生成中</div>
+            <div class="stage-prog-title" id="progTitleBig">正在准备…</div>
+            <div class="stage-prog-msg" id="progMsgBig">正在启动本地解说引擎…</div>
+            <div class="stage-prog-bar"><div id="progFillBig"></div></div>
+          </div>
+
+          <!-- 成片结果（内嵌视频，一眼可见） -->
+          <div class="stage-result hidden" id="heroResult">
+            <video id="heroVideo" playsinline webkit-playsinline controls preload="metadata"></video>
+            <div class="play-overlay" id="heroPlayOverlay" aria-label="播放成片">
+              <svg viewBox="0 0 24 24" width="28" height="28"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="#1A1206"/></svg>
+            </div>
+            <div class="stage-badge" id="heroDoneBadge">✓ 成片已完成</div>
+            <div class="stage-fail hidden" id="heroVideoFail">
+              <b>点击全屏播放成片</b>
+              <span>内嵌预览暂不可用，成片已保存在作品里</span>
+            </div>
+          </div>
+
+          <!-- 失败 -->
+          <div class="stage-error hidden" id="heroError">
+            <div class="error-icon">!</div>
+            <div class="error-title">生成没有成功</div>
+            <div class="error-msg" id="heroErrorMsg">—</div>
+            <div class="error-actions">
+              <button class="primary-btn small" id="errRetry">重新生成</button>
+              <button class="ghost-btn small" id="errClose">知道了</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 成片信息与操作 -->
+        <div class="preview-info hidden" id="heroInfo">
+          <div class="hero-title-row">
+            <h2 id="heroTitle">—</h2>
+            <span class="hero-style" id="heroStyle">—</span>
+          </div>
+          <div class="hero-summary" id="heroSummary">—</div>
+          <div class="hero-meta" id="heroMeta"></div>
+          <div class="hero-actions">
+            <button class="primary-btn hero-main-btn" id="resPlay">
+              <svg viewBox="0 0 24 24" width="16" height="16"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor"/></svg>全屏播放
+            </button>
+            <button class="ghost-btn" id="resSave">保存相册</button>
+            <button class="ghost-btn" id="resShare">分享</button>
+          </div>
+          <div class="hero-sub-actions">
+            <button class="text-btn" id="resAgain">↻ 换个风格再做一条</button>
+            <button class="text-btn" id="resWorks">查看全部作品 →</button>
+          </div>
+          <details class="script-box" id="heroScriptBox">
+            <summary>查看解说文案与原声识别</summary>
+            <div class="script-label">解说文案</div>
+            <div id="heroScript" class="script-text"></div>
+            <div id="heroSourceWrap" class="hidden">
+              <div class="script-label">视频原声识别文案（自动提取）</div>
+              <div id="heroSource" class="script-text source-text"></div>
+            </div>
+          </details>
+        </div>
+
+        <!-- 生成阶段 / 文案预览 / 取消 -->
+        <div class="gen-panel hidden" id="genPanel">
+          <div class="stage-list">
+            <div class="stage" data-stage="0"><span class="stage-dot"></span><div><b>识别原声 + 画面分析</b><span>离线转写视频台词 · 抽帧 · 人脸 · 场景 · 响度节奏</span></div></div>
+            <div class="stage" data-stage="1"><span class="stage-dot"></span><div><b>生成解说文案</b><span>钩子开场、画面推进、高能爆点、金句收尾</span></div></div>
+            <div class="stage" data-stage="2"><span class="stage-dot"></span><div><b>合成神经网络配音</b><span>内置离线人声，逐段合成并自动对齐字幕</span></div></div>
+            <div class="stage" data-stage="3"><span class="stage-dot"></span><div><b>渲染字幕画面</b><span>原声降混、花字字幕、标题卡、模糊背景</span></div></div>
+            <div class="stage" data-stage="4"><span class="stage-dot"></span><div><b>封装成片</b><span>生成最终 MP4 并存入作品库</span></div></div>
+          </div>
+          <div id="scriptPreviewBox" class="script-preview hidden">
+            <div class="sp-head"><span class="sp-badge">✍ 本地文案已就绪</span><span class="sp-title" id="spTitle">—</span></div>
+            <div class="sp-text" id="spText"></div>
+            <div class="sp-analysis" id="spAnalysis"></div>
+          </div>
+          <button id="cancelBtn" class="ghost-btn full">取消生成</button>
+        </div>
+      </div>
+
+      <!-- 01 上传 -->
+      <div class="card" id="uploadCard">
+        <div class="step-head">
+          <span class="step-no">01</span>
+          <span class="step-title">上传影视片段</span>
+          <span class="step-hint" id="uploadHint">本地读取 · 不上传</span>
+        </div>
+        <div id="uploadEmpty" class="upload-empty">
+          <div class="upload-icon">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5"/><path d="M7.5 9.5 12 5l4.5 4.5"/><rect x="3.5" y="4" width="17" height="16" rx="4"/></svg>
+          </div>
+          <div class="upload-text"><b>点击选择视频片段</b><span>从手机相册 / 文件里选一段，建议 5~90 秒</span></div>
+        </div>
+        <div id="uploadLoading" class="upload-empty hidden">
+          <div class="spinner"></div>
+          <div class="upload-text"><b>正在读取视频…</b><span>生成本地预览并分析时长</span></div>
+        </div>
+        <div id="uploadFilled" class="upload-filled hidden">
+          <div class="thumb-wrap">
+            <img id="clipThumb" alt="片段预览">
+            <span class="thumb-dur" id="clipDur">00:00</span>
+          </div>
+          <div class="clip-info">
+            <b id="clipName">—</b>
+            <div class="clip-meta"><span id="clipRes">—</span><span id="clipSize">—</span></div>
+            <div class="clip-actions">
+              <button id="replaceClip" class="mini-btn">更换视频</button>
+              <button id="removeClip" class="mini-btn danger">移除</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 02 解说风格 + 本段看点 -->
+      <div class="card">
+        <div class="step-head">
+          <span class="step-no">02</span>
+          <span class="step-title">风格与补充看点</span>
+          <span class="step-hint">自动识别原声 + 画面</span>
+        </div>
+        <div class="style-scroll" id="styleScroll"></div>
+        <div class="hint-box">
+          <div class="hint-head">
+            <b>补充看点 / 剧情提示（选填）</b>
+            <span>仅无原声台词时参与解说</span>
+          </div>
+          <textarea id="plotHint" maxlength="160" placeholder="例如：片段出自《西游记》；这段是孙悟空大闹天宫，最后反败为胜…（仅当视频里识别不到清晰人声时使用）"></textarea>
+          <div class="hint-foot">
+            <span>识别到视频原声台词时，解说词直接采用原声文案本身、不添加串词并按原时间轴同步；只有没有清晰人声时，才用这里的看点 + 画面场景生成解说</span>
+            <span id="plotHintCount">0 / 160</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 03 配音与成片设置 -->
+      <div class="card">
+        <div class="step-head">
+          <span class="step-no">03</span>
+          <span class="step-title">配音与成片设置</span>
+          <span class="step-hint">内置神经网络人声</span>
+        </div>
+
+        <div class="opt-block voice-block">
+          <div class="opt-label"><b>配音音色</b><span id="voiceHint">—</span></div>
+          <div class="voice-list" id="voiceList"></div>
+        </div>
+
+        <div class="opt-block">
+          <div class="opt-label"><b>目标时长</b><span id="durHint">成片会自动对齐配音</span></div>
+          <div class="seg" id="durSeg">
+            <button data-dur="0" class="active">跟原片</button>
+            <button data-dur="30">30秒</button>
+            <button data-dur="45">45秒</button>
+            <button data-dur="60">60秒</button>
+            <button data-dur="90">90秒</button>
+          </div>
+        </div>
+
+        <div class="opt-block">
+          <div class="opt-label"><b>输出画幅</b><span>竖屏更适合抖音 / 快手 / 视频号</span></div>
+          <div class="seg" id="layoutSeg">
+            <button data-layout="vertical" class="active">竖屏 9:16</button>
+            <button data-layout="landscape">横屏 16:9</button>
+          </div>
+        </div>
+
+        <div class="opt-block">
+          <div class="opt-label"><b>解说语速</b><span>配音朗读速度</span></div>
+          <div class="seg" id="speedSeg">
+            <button data-speed="0.85">舒缓</button>
+            <button data-speed="1" class="active">标准</button>
+            <button data-speed="1.15">快节奏</button>
+            <button data-speed="1.3">超快</button>
+          </div>
+        </div>
+
+        <div class="opt-row-inline">
+          <div class="opt-label"><b>保留原声氛围</b><span>压低原片声音做背景，更有电影感</span></div>
+          <button class="switch on" id="duckSwitch" role="switch" aria-checked="true"><span></span></button>
+        </div>
+      </div>
+
+      <button id="startBtn" class="cta" disabled>
+        <span class="cta-spark">✦</span><span id="startBtnText">开始生成解说成片</span><span class="cta-arrow">→</span>
+      </button>
+      <div class="cta-note" id="ctaNote">先上传一段视频，全程本地处理、完全免费</div>
+    </section>
+
+    <!-- ======================= 作品 ======================= -->
+    <section id="page-works" class="page">
+      <div class="page-head">
+        <h2>我的作品</h2>
+        <p id="worksSub">还没有作品，去创作第一条吧</p>
+      </div>
+      <div id="worksEmpty" class="empty-state">
+        <div class="empty-ico">🎬</div>
+        <b>这里还空空的</b>
+        <span>上传一个影视片段，本地帮你解说出成片</span>
+        <button id="goCreate" class="primary-btn small">去创作</button>
+      </div>
+      <div id="worksGrid" class="works-grid hidden"></div>
+    </section>
+
+    <!-- ======================= 设置 / 说明 ======================= -->
+    <section id="page-settings" class="page">
+      <div class="page-head">
+        <h2>本地引擎</h2>
+        <p>不调用大模型、不需要 API Key：原声台词识别 / 画面分析 / 文案 / 配音全部在这台手机上完成</p>
+      </div>
+
+      <div class="card engine-card">
+        <div class="engine-row">
+          <div class="engine-ic">📝</div>
+          <div class="engine-txt"><b>视频原声台词识别</b><span>内置离线 Paraformer 中文语音识别：有原声台词时直接作为解说词（不加串词），并记录每句在原视频中的时间位置</span></div>
+          <span class="engine-ok">已就绪</span>
+        </div>
+        <div class="engine-row">
+          <div class="engine-ic">🎞</div>
+          <div class="engine-txt"><b>画面场景分析</b><span>本地抽帧 + 人脸检测 + 城市高楼 / 人海人群 / 自然草木等场景标签 + 响度节奏 · 最多抽检 48 帧</span></div>
+          <span class="engine-ok">已就绪</span>
+        </div>
+        <div class="engine-row">
+          <div class="engine-ic">✍️</div>
+          <div class="engine-txt"><b>解说文案引擎</b><span>原声台词 + 画面场景 + 补充看点 → 5 种风格解说词，按实测配音语速自动对齐时长</span></div>
+          <span class="engine-ok">已就绪</span>
+        </div>
+        <div class="engine-row">
+          <div class="engine-ic">🎙️</div>
+          <div class="engine-txt"><b>神经网络配音</b><span>2 个内置离线音色：标准女声（MeloTTS）、沉稳男声（Chaowen）</span></div>
+          <span class="engine-ok">内置</span>
+        </div>
+        <div class="engine-row">
+          <div class="engine-ic">🛡️</div>
+          <div class="engine-txt"><b>隐私与网络</b><span>安装包未申请联网权限，视频与文案只留在本机</span></div>
+          <span class="engine-ok">0 流量</span>
+        </div>
+      </div>
+
+      <div class="card guide-card">
+        <div class="guide-title">🎙️ 配音音色说明</div>
+        <ul>
+          <li><b>标准女声（推荐）：</b>基于 MeloTTS 中文模型的离线神经网络女声，自然清亮、断句舒服，适合悬疑解说、影视吐槽、好物讲解等大多数短视频。</li>
+          <li><b>沉稳男声：</b>基于 Chaowen 中文模型的离线男声，音色低沉磁性，适合电影旁白、纪录片、悬疑推理类内容。</li>
+          <li><b>系统语音：</b>备用音色，调用手机自带中文 TTS；当内置神经网络无法运行时，成片任务也会自动回退到系统语音。</li>
+          <li><b>试听：</b>点音色右边的「试听」即可听标准示例句；首次试听某个音色会释放内置模型（约 1~3 秒），之后秒开。</li>
+        </ul>
+      </div>
+
+      <div class="card guide-card">
+        <div class="guide-title">💡 出片小贴士</div>
+        <ul>
+          <li><b>有原声台词时：</b>先离线识别视频里的原声文案，识别出什么就解说对应内容——直接采用原声文案本身，不添加“先看原声 / 原声里说 / 注意这句台词”等任何串词，也不掺入本地模板句；每句按它在原视频中的时间位置同步配音和字幕。</li>
+          <li><b>没有台词 / 只有音乐：</b>识别不到清晰人声时，才改用画面场景分析（人物、城市高楼、人海人群、自然草木等）和「补充看点」里的片名、人物、剧情来生成解说。</li>
+          <li><b>字幕与画面同步：</b>每句解说按原视频对应时间点开始播放，字幕跟随配音实际起止时间显示；如果配音比原句略长，下一句自动顺延 50ms，不会互相重叠。</li>
+          <li><b>长视频处理：</b>支持最长 3 分钟完整解说，自动提高抽帧密度并按实测语速规划段数；超过 3 分钟默认精剪前 3 分钟，也可手动选 30 / 45 / 60 / 90 秒快速出片。长视频耗时较久，请保持 App 在前台。</li>
+          <li><b>画面与字幕：</b>成片使用干净深色渐变背景，不叠加原画面虚影；字幕按屏幕中心直接绘制在半透明底板中，固定在画面下方居中，不再偏左或被裁切。</li>
+          <li><b>保存与分享：</b>成片先保存在作品库；点「保存相册」后可在系统相册 <code>Movies/NarriCut</code> 找到，也可直接分享。</li>
+        </ul>
+      </div>
+
+      <div class="card guide-card about-card">
+        <div class="guide-title">ℹ️ 关于</div>
+        <ul>
+          <li><b>版本：</b><span id="aboutVersion">v1.0.0</span> · 开源软件 · 无大模型 · 无云端请求</li>
+          <li><b>开源组件：</b>sherpa-onnx（Apache-2.0）、Kotlin 标准库（Apache-2.0）</li>
+          <li><b>语音模型：</b>MeloTTS 中文模型（MIT）、Piper Chaowen 中文模型（CC0）、Paraformer 中文语音识别模型</li>
+          <li><b>说明：</b>本 App 不调用大模型，而是用「离线语音识别（提取视频原声文案）+ 画面场景分析 + 你填写的看点」来组织解说词，尽量让每句话都对得上视频内容。</li>
+        </ul>
+      </div>
+
+      <div class="card guide-card oss-card">
+        <div class="guide-title">🌍 开源地址</div>
+        <div class="oss-desc">NarriCut 已在 GitHub 开源（MIT License），欢迎 Star、提 Issue、一起改进。</div>
+        <div class="oss-link" id="ossUrl">https://github.com/xz2762862767/NarriCut</div>
+        <div class="oss-actions">
+          <button class="primary-btn small open-link" data-url="https://github.com/xz2762862767/NarriCut">打开 GitHub</button>
+          <button class="copy-btn" data-copy="https://github.com/xz2762862767/NarriCut">复制链接</button>
+        </div>
+      </div>
+
+      <div class="card guide-card contact-card">
+        <div class="guide-title">📮 联系与交流</div>
+        <div class="contact-row">
+          <div class="contact-label"><span>作者 QQ</span><b>738631760</b></div>
+          <button class="copy-btn" data-copy="738631760">复制</button>
+        </div>
+        <div class="contact-row">
+          <div class="contact-label"><span>官方交流群</span><b>626563174</b></div>
+          <button class="copy-btn" data-copy="626563174">复制</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部导航 -->
+  <nav class="tabbar" aria-label="底部导航">
+    <button class="tab active" data-tab="create">
+      <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.8 4.9 4.9 1.8-4.9 1.8L12 16.9l-1.8-4.9-4.9-1.8 4.9-1.8L12 3.5z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg></span>
+      <span>创作</span>
+    </button>
+    <button class="tab" data-tab="works">
+      <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="3.5"/><path d="M10 9.2v5.6l4.6-2.8L10 9.2z"/></svg></span>
+      <span>作品</span>
+      <span id="worksBadge" class="badge hidden">0</span>
+    </button>
+    <button class="tab" data-tab="settings">
+      <span class="tab-ic"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M4 12h4M12 12h8"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/><circle cx="10" cy="12" r="2"/></svg></span>
+      <span>设置</span>
+    </button>
+  </nav>
+</div>
+
+<div id="sheetMask" class="sheet-mask hidden">
+  <div class="sheet" id="workSheet"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script>window.__PREVIEW__ = true;</script>
+<script src="mock.js"></script>
+<script src="app.js"></script>
+<script src="driver.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Build outputs
+build/
+*.apk
+*.idsig
+
+# Third-party binaries / downloaded models (run scripts/fetch_deps.sh)
+vendor/
+assets/tts/
+assets/asr/
+
+# Local preview artifacts
+preview/shots/
+preview/.cache/
+
+# IDE / OS
+.gradle/
+.idea/
+*.iml
+.DS_Store
