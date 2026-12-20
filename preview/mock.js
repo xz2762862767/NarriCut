@@ -1,5 +1,5 @@
 (function () {
-  var settings = { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true };
+  var settings = { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash' };
   var voices = [
     { id: 'melo', name: '标准女声', desc: '自然清亮 · 短视频解说范', tag: '推荐', neural: true },
     { id: 'chaowen', name: '沉稳男声', desc: '磁性低沉 · 电影旁白感', tag: '男声', neural: true },
@@ -34,7 +34,7 @@
 
   window.Native = {
     getBootstrap: function () {
-      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '2.0.0', sdk: 34 });
+      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '3.0.0', sdk: 34 });
     },
     saveSettings: function (json) {
       settings = JSON.parse(json);
@@ -110,6 +110,12 @@
     shareVideo: function () { ev({ type: 'toast', message: '（预览环境）调起系统分享' }); },
     copyText: function (text) { ev({ type: 'toast', message: '已复制：' + text }); },
     openUrl: function (url) { ev({ type: 'toast', message: '（预览环境）打开：' + url }); },
+    fetchAiModels: function (key, base) {
+      setTimeout(function () {
+        if (!key || key.length < 8) { ev({ type: 'ai_models', ok: false, message: 'API Key 无效（401）' }); return; }
+        ev({ type: 'ai_models', ok: true, models: ['glm-4.5', 'glm-4.5-air', 'glm-4.6', 'glm-4.7', 'glm-5', 'glm-5-turbo', 'glm-5.1', 'glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx', 'glm-5.3-flashx-legal', 'glm-5.4'] });
+      }, 600);
+    },
     toast: function () {}
   };
 })();

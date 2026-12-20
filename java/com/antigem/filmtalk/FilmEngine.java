@@ -113,7 +113,8 @@ public final class FilmEngine {
 
     private static String normStyle(String s) {
         if (ScriptEngine.STYLE_FUNNY.equals(s) || ScriptEngine.STYLE_HYPE.equals(s)
-                || ScriptEngine.STYLE_WARM.equals(s) || ScriptEngine.STYLE_SCIENCE.equals(s)) return s;
+                || ScriptEngine.STYLE_WARM.equals(s) || ScriptEngine.STYLE_SCIENCE.equals(s)
+                || ScriptEngine.STYLE_SWEET.equals(s) || ScriptEngine.STYLE_LIST.equals(s)) return s;
         return ScriptEngine.STYLE_SUSPENSE;
     }
 
@@ -147,6 +148,11 @@ public final class FilmEngine {
             int duckPct = plan.has("duckPct") ? plan.optInt("duckPct", 28) : 28;
             if (duckPct < 0) duckPct = 0;
             if (duckPct > 100) duckPct = 100;
+            String captionMode = plan.optString("captionMode", "narration");
+            if (!"none".equals(captionMode) && !"source".equals(captionMode)) captionMode = "narration";
+            boolean crossStyle = plan.optBoolean("crossStyle", true);
+            Settings settings = Settings.load(ctx);
+            boolean useAi = plan.optBoolean("aiMode", false) && settings.hasAiKey();
             String hint = plan.optString("hint", "");
             if (hint == null) hint = "";
             hint = hint.replace("\r", " ").replace("\n", "；").trim();
@@ -180,6 +186,9 @@ public final class FilmEngine {
             // ---------- 阶段 0-A：离线语音识别——先把视频原声里的台词 / 文案按时间戳提取出来
             List<SpeechExtractor.Segment> timedSegments = new ArrayList<>();
             String asrNote = "";
+            if (useAi) {
+                emitProgress(0, 8, "AI 精准解说模式：跳过本地识别，将抽取画面帧交给视觉模型理解画面…");
+            } else {
             emitProgress(0, 1, "正在识别视频原声台词…");
             try {
                 final int[] asrOv = {2};
@@ -199,6 +208,7 @@ public final class FilmEngine {
                 asrNote = e.getMessage() == null ? "原声识别不可用" : e.getMessage();
                 timedSegments = new ArrayList<>();
             }
+            }
             boolean hasSpeech = timedSegments != null && !timedSegments.isEmpty();
             int transcriptChars = 0;
             long speechMs = 0;
@@ -211,8 +221,21 @@ public final class FilmEngine {
             }
             // 只有「非短视频 + 原声台词足够密」时才整段直接采用原声文案；
             // 短视频（<=25 秒）或原声很少的视频自动进入「画面智能解说」，根据画面场景自动配完整解说词，效果更好。
-            boolean denseSpeech = hasSpeech && transcriptChars >= 12 && speechMs >= analyzeDurMs * 32 / 100;
+            // 识别质量门槛：字数太少、句子过短（典型识别乱码）、覆盖率不足时，绝不把识别结果当解说词
+            int avgSegLen = hasSpeech ? transcriptChars / Math.max(1, timedSegments.size()) : 0;
+            boolean denseSpeech = hasSpeech && transcriptChars >= Math.max(14, targetSec * 3 / 2)
+                    && speechMs >= analyzeDurMs * 32 / 100 && timedSegments.size() >= 2 && avgSegLen >= 5;
             final boolean timedMode = denseSpeech && targetSec > 25;
+            // 交叉式解说（长视频原声模式）：每 3 句只解说 2 句，留 1 句让视频原声自己说话
+            List<SpeechExtractor.Segment> narrateSegments = timedSegments;
+            boolean crossSkipped = false;
+            if (timedMode && crossStyle && timedSegments.size() >= 3) {
+                narrateSegments = new ArrayList<>();
+                for (int ti = 0; ti < timedSegments.size(); ti++) {
+                    if (ti % 3 != 2) narrateSegments.add(timedSegments.get(ti));
+                }
+                crossSkipped = true;
+            }
             if (timedMode) {
                 emitProgress(0, 12, "已识别视频原声 " + transcriptChars + " 字（" + timedSegments.size() + " 句），将直接作为解说词并按原时间轴同步");
             } else if (hasSpeech) {
@@ -270,13 +293,15 @@ public final class FilmEngine {
                 }
             }
             final String chosenVoice = usedVoice;
-            final int segCount = ScriptEngine.segmentCount(targetSec, style, charsPerSec);
+            // 交叉式解说：自动解说模式的段间留白从 160ms 加大到 2200ms，让原声/音乐有呼吸空间
+            final int autoGapMs = crossStyle ? 2200 : 160;
+            final int segCount = ScriptEngine.segmentCount(targetSec, style, charsPerSec, timedMode ? 160 : autoGapMs);
             emitProgress(0, 19, "配音语速校准完成：" + LocalTts.displayName(chosenVoice) + " · 约 "
                     + String.format(Locale.US, "%.1f", charsPerSec) + " 字/秒");
 
             // ---------- 阶段 0-C：本地画面 + 声音分析（有原声文案时不需要再套模板；只有无原声时才分析画面场景）
             VideoAnalyzer.Result analysis = null;
-            if (!timedMode) {
+            if (!timedMode && !useAi) {
                 final int[] lastOverall = {19};
                 emitProgress(0, 20, "正在本地抽帧，分析画面、人物出镜与场景节奏…");
                 VideoAnalyzer.CancelCheck vc = new VideoAnalyzer.CancelCheck() {
@@ -291,6 +316,8 @@ public final class FilmEngine {
                 };
                 analysis = VideoAnalyzer.analyze(source, analyzeDurMs, segCount, vp0, vc);
                 checkCancelled();
+            } else if (useAi) {
+                emitProgress(0, 33, "正在准备关键画面帧，交给 AI 视觉模型看懂视频内容…");
             } else {
                 emitProgress(0, 33, "已提取视频原声文案，直接按原时间轴写成解说词");
             }
@@ -309,16 +336,27 @@ public final class FilmEngine {
                 }
             }
             JSONObject script;
-            if (timedMode) {
+            if (useAi) {
+                emitProgress(1, 34, "AI 正在逐帧看懂画面内容，并撰写围绕本视频的精准解说词…");
+                int fc = Math.max(8, Math.min(12, Math.round(targetSec / 5f)));
+                VideoApi.CancelCheck aiCancel = new VideoApi.CancelCheck() {
+                    @Override public boolean isCancelled() { return cancelled; }
+                };
+                List<FrameExtractor.Frame> aiFrames = FrameExtractor.extract(source, analyzeDurMs, fc, 768, null, new FrameExtractor.CancelCheck() {
+                    @Override public void check() throws Exception { checkCancelled(); }
+                });
+                script = ScriptEngine.generateWithAi(settings, aiFrames, targetSec, scriptStyle, hint, aiCancel);
+                checkCancelled();
+            } else if (timedMode) {
                 emitProgress(1, 34, "正在整理视频原声文案（只保留视频里说的话，不添加串词）…");
-                script = ScriptEngine.generateFromTranscript(timedSegments, scriptStyle);
+                script = ScriptEngine.generateFromTranscript(narrateSegments, scriptStyle);
             } else {
                 if (!hint.trim().isEmpty()) {
                     emitProgress(1, 34, "正在结合视频画面场景与你的看点提示，自动生成解说文案…");
                 } else {
                     emitProgress(1, 34, "正在根据视频画面场景（人物 / 雪景 / 互动 / 节奏），自动生成解说文案…");
                 }
-                script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec);
+                script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec, autoGapMs);
             }
             checkCancelled();
             JSONArray segsJson = script.optJSONArray("segments");
@@ -370,6 +408,10 @@ public final class FilmEngine {
             scriptEv.put("sourceChars", script.optInt("sourceChars", 0));
             scriptEv.put("sourceUsed", script.optInt("sourceUsed", 0));
             scriptEv.put("timed", script.optBoolean("timed", false));
+            scriptEv.put("crossStyle", crossStyle);
+            scriptEv.put("crossSkipped", crossSkipped);
+            scriptEv.put("captionMode", captionMode);
+            scriptEv.put("aiGenerated", script.optBoolean("aiGenerated", false));
             scriptEv.put("charsPerSec", script.optDouble("charsPerSec", charsPerSec));
             scriptEv.put("voiceName", LocalTts.displayName(chosenVoice));
             scriptEv.put("targetSec", targetSec);
@@ -421,22 +463,35 @@ public final class FilmEngine {
             final long desiredMs = targetSec * 1000L;
             AudioMixer.Narration narr;
             int effectiveDuck = duckPct;
-            if (timedMode) {
-                // 每句旁白按它在原视频里的时间点落位，画面说到哪、解说就同步到哪
+            boolean useTimedLayout = timedMode || (useAi && isTimed);
+            if (useTimedLayout) {
+                // AI 精准解说 / 原声文案都带时间戳：每句旁白按它对应的原视频时间点落位，画面说到哪、解说就同步到哪
                 narr = AudioMixer.buildNarrationTimed(segs, vertical, desiredMs);
-                // 原声里本来就有同一段台词，压低到 10% 以内做环境底，避免出现“双声道叠字/回音”
-                if (effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 10);
-                emitProgress(3, 69, "正在按原视频时间轴对齐配音与画面…");
+                // 原声文案模式里原声有同一段台词，压低到 10% 以内做环境底，避免“双声道叠字/回音”；AI 模式保持用户设置的原声比例
+                if (timedMode && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 10);
+                emitProgress(3, 69, useAi ? "正在把 AI 解说按对应画面的时间点对齐配音与画面…" : "正在按原视频时间轴对齐配音与画面…");
             } else {
-                narr = AudioMixer.buildNarration(segs, vertical, desiredMs, clipDurMs);
+                // 交叉式解说：段间留白 2.2 秒（原声恢复），普通模式维持 160ms
+                narr = AudioMixer.buildNarration(segs, vertical, desiredMs, clipDurMs,
+                        autoGapMs, crossStyle ? 200 : 140, crossStyle ? 650 : 450);
+                emitProgress(3, 69, crossStyle ? "正在交叉式混音：旁白与原声交替出现…" : "正在混合旁白与原声氛围…");
             }
             if (narr.totalMs > 360000) throw new JobError("解说时长过长，请缩短目标时长后重试");
-            if (!timedMode) emitProgress(3, 69, "正在混合旁白与原声氛围…");
+            // 字幕模式：显示解说字幕 / 不显示文案 / 同步视频原文字幕
+            List<AudioMixer.Cue> displayCues;
+            if ("none".equals(captionMode)) {
+                displayCues = new ArrayList<>();
+            } else if ("source".equals(captionMode)) {
+                displayCues = timedSegments.isEmpty() ? narr.cues : buildSourceCues(timedSegments, vertical);
+            } else {
+                displayCues = narr.cues;
+            }
+            boolean dynamicDuck = crossStyle && effectiveDuck > 0;
             AudioMixer.CancelCheck ac = new AudioMixer.CancelCheck() {
                 @Override public boolean isCancelled() { return cancelled; }
             };
             File audioFile = new File(workDir, "audio.m4a");
-            AudioMixer.mixToM4a(source, narr.stereo, effectiveDuck, audioFile, ac);
+            AudioMixer.mixToM4a(source, narr.stereo, effectiveDuck, audioFile, ac, dynamicDuck);
             checkCancelled();
 
             final int outW = vertical ? 1080 : 1920;
@@ -451,7 +506,7 @@ public final class FilmEngine {
             opt.vertical = vertical;
             opt.totalMs = narr.totalMs;
             opt.title = title;
-            opt.cues = narr.cues;
+            opt.cues = displayCues;
             VideoComposer.CancelCheck vcc = new VideoComposer.CancelCheck() {
                 @Override public void check() throws Exception { checkCancelled(); }
             };
@@ -480,7 +535,7 @@ public final class FilmEngine {
             item.sourceScript = script.optString("sourceScript", "");
             item.script = script.optString("script", "");
             JSONArray cueArr = new JSONArray();
-            for (AudioMixer.Cue c : narr.cues) {
+            for (AudioMixer.Cue c : displayCues) {
                 JSONObject co = new JSONObject();
                 co.put("startMs", c.startMs);
                 co.put("endMs", c.endMs);
@@ -488,7 +543,7 @@ public final class FilmEngine {
                 cueArr.put(co);
             }
             item.subtitles = cueArr.toString();
-            item.model = LocalTts.engineName(usedVoice);
+            item.model = useAi ? ("AI精准解说 · " + settings.aiModel) : LocalTts.engineName(usedVoice);
             item.resolution = outW + "×" + outH;
             item.ratio = vertical ? "9:16" : "16:9";
             item.width = outW;
@@ -529,6 +584,38 @@ public final class FilmEngine {
             GenService.stop(ctx);
             synchronized (lock) { running = false; }
         }
+    }
+
+    /** 把视频原声识别文案按原时间轴做成字幕（「同步原文字幕」模式用，不依赖旁白是否在说话）。 */
+    private static List<AudioMixer.Cue> buildSourceCues(List<SpeechExtractor.Segment> segs, boolean vertical) {
+        List<AudioMixer.Cue> cues = new ArrayList<>();
+        if (segs == null) return cues;
+        int maxChars = vertical ? 13 : 20;
+        for (SpeechExtractor.Segment sg : segs) {
+            if (sg == null || sg.text == null || sg.text.trim().isEmpty()) continue;
+            String text = sg.text.trim();
+            List<String> lines = AudioMixer.splitLines(text, maxChars);
+            if (lines.isEmpty()) continue;
+            long start = Math.max(0, sg.startMs);
+            long end = Math.max(start + 300, sg.endMs);
+            double totalW = 0;
+            int[] lw = new int[lines.size()];
+            for (int k = 0; k < lines.size(); k++) {
+                lw[k] = Math.max(1, lines.get(k).length());
+                totalW += lw[k];
+            }
+            long acc = 0;
+            long prev = start;
+            long dur = end - start;
+            for (int k = 0; k < lines.size(); k++) {
+                acc += lw[k];
+                long e = (k == lines.size() - 1) ? end : start + Math.round(dur * (acc / totalW));
+                if (e <= prev) e = prev + 1;
+                cues.add(new AudioMixer.Cue(prev, e, lines.get(k)));
+                prev = e;
+            }
+        }
+        return cues;
     }
 
     private static String shorten(String s, int max) {
@@ -589,6 +676,14 @@ public final class FilmEngine {
 
     private String friendlyError(Throwable t) {
         if (t instanceof OutOfMemoryError) return "手机内存不足，请关闭其他应用，或换一段更短的视频 / 选择 30~60 秒成片再试";
+        if (t instanceof VideoApi.ApiException) {
+            VideoApi.ApiException ae = (VideoApi.ApiException) t;
+            if (ae.httpStatus == 401) return "AI 精准解说失败：API Key 无效或已过期（401），请到「设置」检查";
+            if (ae.httpStatus == 403) return "AI 精准解说失败：没有权限或额度不足（403）：" + shorten(ae.getMessage(), 60);
+            if (ae.httpStatus == 404) return "AI 精准解说失败：接口不存在（404），请检查 Base URL 和模型名称";
+            if (ae.httpStatus == 429) return "AI 精准解说失败：请求太频繁或额度不足（429），请稍后再试";
+            return "AI 精准解说失败：" + shorten(ae.getMessage(), 80);
+        }
         String m = t.getMessage();
         if (m == null || m.trim().isEmpty()) return "生成失败，请重试";
         return m;

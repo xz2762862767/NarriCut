@@ -35,6 +35,8 @@ public final class LocalTts {
 
     public static final String VOICE_MELO = "melo";
     public static final String VOICE_CHAOWEN = "chaowen";
+    public static final String VOICE_XIAOYA = "xiaoya";
+    public static final String VOICE_KEQING = "keqing";
     public static final String VOICE_SYSTEM = "system";
     private static final String READY_MARK = ".ready_v3";
 
@@ -47,18 +49,24 @@ public final class LocalTts {
     private static String loadedVoice = "";
 
     public static String displayName(String voice) {
+        if (VOICE_XIAOYA.equals(voice)) return "甜美女声";
+        if (VOICE_KEQING.equals(voice)) return "元气少女";
         if (VOICE_CHAOWEN.equals(voice)) return "沉稳男声";
         if (VOICE_SYSTEM.equals(voice)) return "系统语音";
         return "标准女声";
     }
 
     public static String voiceDesc(String voice) {
+        if (VOICE_XIAOYA.equals(voice)) return "清甜自然 · 日常短视频解说";
+        if (VOICE_KEQING.equals(voice)) return "灵动少女 · 甜宠 / 二次元片段";
         if (VOICE_CHAOWEN.equals(voice)) return "磁性低沉 · 电影旁白感";
         if (VOICE_SYSTEM.equals(voice)) return "手机自带引擎 · 备用";
         return "自然清亮 · 短视频解说范";
     }
 
     public static String voiceTag(String voice) {
+        if (VOICE_XIAOYA.equals(voice)) return "甜美";
+        if (VOICE_KEQING.equals(voice)) return "少女";
         if (VOICE_CHAOWEN.equals(voice)) return "男声";
         if (VOICE_SYSTEM.equals(voice)) return "备用";
         return "推荐";
@@ -71,11 +79,13 @@ public final class LocalTts {
     }
 
     public static boolean isNeural(String voice) {
-        return VOICE_MELO.equals(voice) || VOICE_CHAOWEN.equals(voice);
+        return VOICE_MELO.equals(voice) || VOICE_CHAOWEN.equals(voice)
+                || VOICE_XIAOYA.equals(voice) || VOICE_KEQING.equals(voice);
     }
 
     public static String normalizeVoice(String v) {
-        if (VOICE_CHAOWEN.equals(v) || VOICE_SYSTEM.equals(v) || VOICE_MELO.equals(v)) return v;
+        if (VOICE_CHAOWEN.equals(v) || VOICE_SYSTEM.equals(v) || VOICE_MELO.equals(v)
+                || VOICE_XIAOYA.equals(v) || VOICE_KEQING.equals(v)) return v;
         return VOICE_MELO;
     }
 
@@ -151,7 +161,12 @@ public final class LocalTts {
         File dir = prepare(ctx, voice, p);
         boolean melo = VOICE_MELO.equals(voice);
         try {
-            String model = new File(dir, melo ? "model.int8.onnx" : "zh_CN-chaowen-medium.onnx").getAbsolutePath();
+            String modelName;
+            if (VOICE_MELO.equals(voice)) modelName = "model.int8.onnx";
+            else if (VOICE_XIAOYA.equals(voice)) modelName = "zh_CN-xiao_ya-medium.onnx";
+            else if (VOICE_KEQING.equals(voice)) modelName = "keqing.onnx";
+            else modelName = "zh_CN-chaowen-medium.onnx";
+            String model = new File(dir, modelName).getAbsolutePath();
             String lexicon = new File(dir, "lexicon.txt").getAbsolutePath();
             String tokens = new File(dir, "tokens.txt").getAbsolutePath();
             OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig(
@@ -169,7 +184,7 @@ public final class LocalTts {
                     threads, false, "cpu");
             StringBuilder fsts = new StringBuilder();
             // 与官方示例保持一致：phone → date → number，保证数字 / 日期 / 电话读法自然
-            String[] names = new String[]{"phone.fst", "date.fst", "number.fst"};
+            String[] names = new String[]{"phone.fst", "date.fst", "number.fst", "new_heteronym.fst"};
             for (String n : names) {
                 File f = new File(dir, n);
                 if (!f.exists()) continue;

@@ -270,11 +270,17 @@ public final class AudioMixer {
      * 让画面能完整播放到目标时长，而不是说完就匆匆结束。
      */
     public static Narration buildNarration(List<SegAudio> segs, boolean vertical, long desiredTotalMs, long sourceDurMs) {
+        return buildNarration(segs, vertical, desiredTotalMs, sourceDurMs, 160, 140, 450);
+    }
+
+    /** 可自定义段间留白 / 开头停顿 / 结尾停顿：交叉式解说用更长留白，让原声和音乐透口气。 */
+    public static Narration buildNarration(List<SegAudio> segs, boolean vertical, long desiredTotalMs, long sourceDurMs,
+                                           int gapMs, int leadMs, int tailMs) {
         Narration n = new Narration();
         if (segs == null) segs = new ArrayList<>();
-        int leadFrames = SR * 140 / 1000;
-        int gapFrames = SR * 160 / 1000;
-        int defaultTail = SR * 450 / 1000;
+        int leadFrames = SR * Math.max(0, leadMs) / 1000;
+        int gapFrames = SR * Math.max(0, gapMs) / 1000;
+        int defaultTail = SR * Math.max(0, tailMs) / 1000;
         int maxChars = vertical ? 13 : 20;
         List<short[]> stereos = new ArrayList<>();
         int contentFrames = leadFrames;
@@ -403,6 +409,14 @@ public final class AudioMixer {
 
     /** 原声降混旁白并编码为 AAC m4a。duckGain=0 时不保留原声。 */
     public static void mixToM4a(File sourceVideo, short[] narrationStereo, int duckGainPct, File outM4a, CancelCheck cancel) throws Exception {
+        mixToM4a(sourceVideo, narrationStereo, duckGainPct, outM4a, cancel, false);
+    }
+
+    /**
+     * @param dynamicDuck true=交叉式闪避：旁白说话时原声压到 duckGain，旁白留白 / 跳过解说时原声恢复到 92%，
+     *                    这样“该不解说的地方”能听到原片台词或音乐，不再从头到尾一条旁白压到底。
+     */
+    public static void mixToM4a(File sourceVideo, short[] narrationStereo, int duckGainPct, File outM4a, CancelCheck cancel, boolean dynamicDuck) throws Exception {
         int frames = narrationStereo.length / 2;
         short[] orig = null;
         if (duckGainPct > 0) {
@@ -421,6 +435,26 @@ public final class AudioMixer {
         double origFadeOut = SR * 0.9;
         double narrFadeOut = SR * 0.25;
         double origFrames = orig == null ? 0 : orig.length / 2.0;
+        // 交叉式闪避：预先标出旁白说话区间（带 60ms 提前量，保证人声出来前原声已经压低）
+        boolean[] active = null;
+        if (dynamicDuck && orig != null) {
+            active = new boolean[frames];
+            int pre = SR * 60 / 1000;
+            boolean prev = false;
+            for (int i = 0; i < frames; i++) {
+                int lv = Math.abs(narrationStereo[i * 2]) + Math.abs(narrationStereo[i * 2 + 1]);
+                boolean on = lv > 360;
+                active[i] = on;
+                if (on && !prev) {
+                    int from = Math.max(0, i - pre);
+                    for (int j = from; j < i; j++) active[j] = true;
+                }
+                prev = on;
+            }
+        }
+        float duckState = 0.92f;
+        float attack = 1f - (float) Math.exp(-1.0 / (0.016 * SR));
+        float release = 1f - (float) Math.exp(-1.0 / (0.160 * SR));
         for (int i = 0; i < frames; i++) {
             if ((i & 0x3fff) == 0 && cancel != null && cancel.isCancelled()) throw new VideoApi.CancelledException();
             float nl = narrationStereo[i * 2] / 32768f;
@@ -434,7 +468,15 @@ public final class AudioMixer {
             }
             float l = nl, r = nr;
             if (orig != null && i < orig.length / 2) {
-                float env = (float) (duck * origFadeInFactor(i, origFadeIn, origFrames, origFadeOut));
+                float env;
+                if (active != null) {
+                    float target = active[i] ? duck : 0.92f;
+                    if (target < duckState) duckState += (target - duckState) * attack;
+                    else duckState += (target - duckState) * release;
+                    env = duckState * (float) origFadeInFactor(i, origFadeIn, origFrames, origFadeOut);
+                } else {
+                    env = (float) (duck * origFadeInFactor(i, origFadeIn, origFrames, origFadeOut));
+                }
                 l += (orig[i * 2] / 32768f) * env;
                 r += (orig[i * 2 + 1] / 32768f) * env;
             }

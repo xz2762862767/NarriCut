@@ -26,6 +26,8 @@ public final class ScriptEngine {
     public static final String STYLE_HYPE = "hype";
     public static final String STYLE_WARM = "warm";
     public static final String STYLE_SCIENCE = "science";
+    public static final String STYLE_SWEET = "sweet";
+    public static final String STYLE_LIST = "hotlist";
 
     /** 用来校准当前音色 / 语速的示范句（约 18 字，与解说句长度接近）。 */
     public static final String CALIB_TEXT = "注意看，接下来这一段，信息量直接拉满。";
@@ -35,6 +37,8 @@ public final class ScriptEngine {
     private static final int MAX_SEGMENTS = 48;
 
     public static String styleName(String key) {
+        if (STYLE_SWEET.equals(key)) return "甜宠嗑糖";
+        if (STYLE_LIST.equals(key)) return "名场面盘点";
         if (STYLE_FUNNY.equals(key)) return "搞笑吐槽";
         if (STYLE_HYPE.equals(key)) return "热血燃向";
         if (STYLE_WARM.equals(key)) return "走心温情";
@@ -43,6 +47,8 @@ public final class ScriptEngine {
     }
 
     public static String styleMood(String key) {
+        if (STYLE_SWEET.equals(key)) return "高甜心动";
+        if (STYLE_LIST.equals(key)) return "高能盘点";
         if (STYLE_FUNNY.equals(key)) return "轻松搞笑";
         if (STYLE_HYPE.equals(key)) return "热血激昂";
         if (STYLE_WARM.equals(key)) return "温暖治愈";
@@ -59,11 +65,24 @@ public final class ScriptEngine {
     }
 
     private static int overheadMs(int n) {
-        return 140 + 160 * Math.max(0, n - 1) + 450;
+        return overheadMs(n, 160);
+    }
+
+    private static int overheadMs(int n, int gapMs) {
+        return 140 + Math.max(0, gapMs) * Math.max(0, n - 1) + 450;
     }
 
     private static float styleDensity(String styleKey) {
-        return (STYLE_FUNNY.equals(styleKey) || STYLE_HYPE.equals(styleKey)) ? 1.12f : 1.0f;
+        return (STYLE_FUNNY.equals(styleKey) || STYLE_HYPE.equals(styleKey) || STYLE_LIST.equals(styleKey)) ? 1.12f : 1.0f;
+    }
+
+    private static StyleDef cloneStyle(StyleDef src) {
+        StyleDef d = new StyleDef();
+        d.hook = src.hook; d.closing = src.closing; d.tails = src.tails;
+        d.hintHook = src.hintHook; d.hintBody = src.hintBody; d.hintBodyHi = src.hintBodyHi;
+        d.titles = src.titles.clone();
+        d.pools.putAll(src.pools);
+        return d;
     }
 
     public static int segmentCount(int targetSeconds) {
@@ -78,12 +97,17 @@ public final class ScriptEngine {
      * 根据目标时长与「实测配音语速（字/秒，含标点）」计算需要多少段，保证解说不至于太短或太长。
      */
     public static int segmentCount(int targetSeconds, String styleKey, float charsPerSec) {
+        return segmentCount(targetSeconds, styleKey, charsPerSec, 160);
+    }
+
+    /** gapMs：段间留白时长；交叉式解说会传 2200ms，让原声/音乐有呼吸空间。 */
+    public static int segmentCount(int targetSeconds, String styleKey, float charsPerSec, int gapMs) {
         float rate = clampRate(charsPerSec);
         int sec = Math.max(3, targetSeconds);
         int n = Math.round(sec / 4.6f * styleDensity(styleKey));
         n = Math.max(2, Math.min(MAX_SEGMENTS, n));
-        for (int it = 0; it < 3; it++) {
-            int speechMs = Math.max(1000, sec * 1000 - overheadMs(n));
+        for (int it = 0; it < 4; it++) {
+            int speechMs = Math.max(1000, sec * 1000 - overheadMs(n, gapMs));
             int chars = Math.round(speechMs / 1000f * rate);
             int n2 = Math.round(chars / IDEAL_CHARS_PER_SEG);
             n2 = Math.max(2, Math.min(MAX_SEGMENTS, n2));
@@ -103,9 +127,13 @@ public final class ScriptEngine {
 
     /** 解说词目标总字数（含标点）：扣除开头/段间/结尾停顿后，按实测语速估算。 */
     public static int targetChars(int targetSeconds, String styleKey, float charsPerSec) {
-        int n = segmentCount(targetSeconds, styleKey, charsPerSec);
+        return targetChars(targetSeconds, styleKey, charsPerSec, 160);
+    }
+
+    public static int targetChars(int targetSeconds, String styleKey, float charsPerSec, int gapMs) {
+        int n = segmentCount(targetSeconds, styleKey, charsPerSec, gapMs);
         int sec = Math.max(3, targetSeconds);
-        int speechMs = Math.max(1000, sec * 1000 - overheadMs(n));
+        int speechMs = Math.max(1000, sec * 1000 - overheadMs(n, gapMs));
         return Math.max(12, Math.round(speechMs / 1000f * clampRate(charsPerSec)));
     }
 
@@ -343,6 +371,64 @@ public final class ScriptEngine {
         reg(s, "generic", "把画面和声音放在一起看，意图就清楚多了。", "真正决定质感的，往往就是这些不起眼的细节。", "镜头没有多余的交代，每一秒都在推进。",
                 "看懂这一层，再看原片会有完全不同的感受。", "这里的信息量不大，但每一处都有作用。", "再看这一处，信息就串起来了。");
         STYLES.put(STYLE_SCIENCE, s);
+
+        // ------------------------------------------------------------ 甜宠嗑糖（市场热门：情侣 / 雪地玩闹 / 高甜互动）
+        StyleDef sw = cloneStyle(STYLES.get(STYLE_WARM));
+        sw.hook = new String[]{
+                "这一对一同框，甜度直接超标了！",
+                "别急着划走，接下来的互动甜到冒泡。",
+                "有些喜欢藏不住，全写在两个人的动作里。",
+                "雪地也好，人海也好，只要同框就甜。"
+        };
+        sw.closing = new String[]{
+                "甜度已经超标，建议反复观看。",
+                "关注我，下一条继续带你嗑糖。",
+                "最好的爱情，大概就是陪你一起幼稚。",
+                "愿你看完也能遇到那个陪你笑闹的人。"
+        };
+        sw.tails = new String[]{"甜度直接拉满！", "这也太有爱了！", "嘴角根本压不住。", "谁看了不心动啊？",
+                "氛围感直接拉满。", "这互动太甜了。", "CP感一下就出来了。", "连空气都是甜的。", "嗑到了嗑到了。"};
+        sw.hintHook = new String[]{"先看这一对：", "先交代一下：", "这段甜度来自："};
+        sw.hintBody = new String[]{"再看这个细节：", "最甜的是：", "注意这个互动：", "镜头一转，"};
+        sw.hintBodyHi = new String[]{"最心动的一幕来了：", "名场面来了："};
+        sw.titles = new String[]{"这一对同框，甜度直接超标", "别划走，下一秒甜到冒泡", "最好的爱情是一起幼稚",
+                "这互动谁看了不心动", "雪地里的甜，藏都藏不住", "嗑到了，这对我锁死"};
+        reg(sw, "twoFaces", "两个人一同框，甜度直接拉满！", "这眼神拉丝了，谁看了不心动啊？", "站在一起就是满满的CP感。");
+        reg(sw, "sweet", "一个敢闹，一个愿陪，这也太甜了！", "不用台词，一个动作就甜到心里。", "这互动太有爱了，嘴角根本压不住！", "最好的关系，就是陪你一起幼稚。");
+        reg(sw, "snow", "雪落了一地，两个人的笑闹把冬天都暖化了。", "雪地里的一扔一躲，甜度直接爆表！", "白雪配笑脸，这是什么偶像剧画面！", "雪色很冷，可两个人的互动是热的。");
+        reg(sw, "closeup", "镜头一推近，眼里的笑意全藏不住了。", "这个特写太犯规了，谁看了不心动？");
+        reg(sw, "highlight", "最心动的一幕来了，甜度直接封顶！", "这一下太甜了，建议反复观看！", "名场面实锤，CP感直接拉满！");
+        reg(sw, "generic", "再看这个细节，全是藏不住的在乎。", "不用多说，画面已经甜到冒泡了。", "这种默契，真不是一天两天能有的。", "看似普通的互动，其实全是糖。", "越看越上头，嘴角根本放不下来。");
+        STYLES.put(STYLE_SWEET, sw);
+
+        // ------------------------------------------------------------ 名场面盘点（市场热门：盘点 / 合集 / 高能回看）
+        StyleDef hl = cloneStyle(STYLES.get(STYLE_HYPE));
+        hl.hook = new String[]{
+                "盘点这一段名场面，每一秒都值得回看！",
+                "高能名场面合集来了，建议先收藏再看！",
+                "这一段凭什么反复上热门？看完就懂了。",
+                "名场面预警！接下来的镜头全是精华。"
+        };
+        hl.closing = new String[]{
+                "这一波名场面盘点，你给打几分？",
+                "名场面已盘点完，关注我看更多高能片段。",
+                "建议收藏，下次还能回来再看一遍。",
+                "评论区说说，哪个镜头最戳你？"
+        };
+        hl.tails = new String[]{"名场面实锤！", "这一段必看！", "高能程度满分！", "值得反复回看！",
+                "精华全在这里！", "一个镜头都不多余！", "这波盘点值了！", "建议直接收藏！", "越看越上头！"};
+        hl.hintHook = new String[]{"先盘点第一个看点：", "先把这段说清楚：", "名场面开始："};
+        hl.hintBody = new String[]{"盘点继续：", "再看下一个名场面：", "重点镜头来了：", "紧接着，"};
+        hl.hintBodyHi = new String[]{"最炸的名场面来了：", "压轴镜头："};
+        hl.titles = new String[]{"名场面盘点：这一段值得反复看", "高能名场面合集，建议收藏", "这一段凭什么反复上热门",
+                "全片精华都在这几分钟", "名场面预警，全程高能", "盘点这一段的封神镜头"};
+        reg(hl, "highlight", "名场面实锤！这一下直接封神！", "盘点高光时刻，这一幕必须排第一！", "全场最炸的镜头，就是这里！", "这段建议反复回看三遍！");
+        reg(hl, "cut", "镜头说切就切，下一个名场面来了！", "画面一转，高能继续！", "转场根本不给人喘息的机会！");
+        reg(hl, "twoFaces", "双人同框名场面，张力直接拉满！", "两个人一对上，精彩程度瞬间翻倍！", "这波对手戏，值得反复回看！");
+        reg(hl, "snow", "雪地名场面盘点，这一段甜度直接封神！", "冰天雪地里的快乐，也是名场面级别！", "白雪配笑闹，这段值得收藏！");
+        reg(hl, "sweet", "双人互动名场面，甜度直接拉满！", "这波同框名场面，谁看了不心动？", "一个敢闹一个愿陪，这默契必须上榜！");
+        reg(hl, "generic", "名场面一个接一个，根本看不过来！", "这一段信息量很大，建议收藏慢慢看。", "盘点到这儿，高能还没停！", "每一个镜头都踩在爽点上！", "继续往下看，精华还在后面！");
+        STYLES.put(STYLE_LIST, hl);
     }
 
     // ------------------------------------------------------------------ 看点提示解析
@@ -456,6 +542,242 @@ public final class ScriptEngine {
         return false;
     }
 
+    // ------------------------------------------------------------------ AI 精准解说（可选，联网视觉模型）
+
+    /** 把按时间顺序抽取的画面帧交给视觉大模型，让它真正“看懂画面里发生了什么”，再写出围绕该视频的精准解说词。 */
+    public static JSONObject generateWithAi(Settings st, List<FrameExtractor.Frame> frames, int targetSeconds,
+                                            String styleKey, String hint, VideoApi.CancelCheck cancel) throws Exception {
+        if (frames == null || frames.isEmpty()) throw new Exception("没有可用的视频画面帧");
+        if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
+        int n = frames.size();
+        int wantSegs = Math.max(3, Math.min(14, Math.round(targetSeconds / 4.5f)));
+        int totalChars = Math.max(40, Math.min(520, Math.round(targetSeconds * 4.6f)));
+        boolean zhipu = st.aiBaseUrl != null && st.aiBaseUrl.contains("bigmodel.cn");
+        JSONObject body = new JSONObject();
+        body.put("model", st.aiModel);
+        body.put("temperature", 0.8);
+        body.put("max_tokens", 2600);
+        body.put("stream", false);
+        JSONArray messages = new JSONArray();
+        JSONObject sys = new JSONObject();
+        sys.put("role", "system");
+        sys.put("content", "你是短视频平台的金牌影视解说文案策划。你必须严格根据提供的视频画面帧来描述：画面里是谁、在做什么、场景是什么、情绪和事件如何变化，绝对不能编造与画面矛盾的剧情。只输出严格合法的 JSON，不要 markdown 代码块或解释。");
+        messages.put(sys);
+        JSONObject user = new JSONObject();
+        user.put("role", "user");
+        JSONArray content = new JSONArray();
+        JSONObject lead = new JSONObject();
+        lead.put("type", "text");
+        lead.put("text", "下面是一段视频按时间顺序抽取的 " + n + " 张画面帧，视频将生成约 " + targetSeconds + " 秒的解说成片。请先逐帧看清画面内容，再写一条和画面高度贴合的中文解说词。");
+        content.put(lead);
+        for (int i = 0; i < frames.size(); i++) {
+            FrameExtractor.Frame f = frames.get(i);
+            long tSec = Math.round(f.timeMs / 1000.0);
+            JSONObject label = new JSONObject();
+            label.put("type", "text");
+            label.put("text", "【画面 " + (i + 1) + "/" + n + " · 约第 " + tSec + " 秒】");
+            content.put(label);
+            String b64 = android.util.Base64.encodeToString(f.jpeg, android.util.Base64.NO_WRAP);
+            JSONObject img = new JSONObject();
+            JSONObject iu = new JSONObject();
+            iu.put("url", zhipu ? b64 : ("data:image/jpeg;base64," + b64));
+            img.put("type", "image_url");
+            img.put("image_url", iu);
+            content.put(img);
+        }
+        StringBuilder p = new StringBuilder();
+        p.append("请为这段视频写一条可以直接配音的影视解说词。\n");
+        p.append("【解说风格】").append(styleInstruction(styleKey)).append("\n");
+        if (hint != null && !hint.trim().isEmpty()) p.append("【用户补充看点（优先采纳，但不要与画面明显矛盾）】").append(hint.trim()).append("\n");
+        p.append("【目标时长】成片约 ").append(targetSeconds).append(" 秒，解说词总字数约 ").append(totalChars).append(" 字。\n");
+        p.append("【硬性要求】\n");
+        p.append("1. segments 写 ").append(Math.max(2, wantSegs - 2)).append("~").append(wantSegs + 2).append(" 段，每段 voice 约 18~32 个字，按画面时间顺序从开头推进到结尾。\n");
+        p.append("2. 只写画面里真实能看到的人物、动作、场景、光线、氛围和事件变化；看不清或无法确定的内容不要硬编。第一帧是开场钩子，最后一段要有收尾感。\n");
+        p.append("2.1 每段必须带 at 字段：这一句解说对应画面在原视频里的开始秒数（参考每帧标注的“约第 N 秒”，按时间先后排列，不要全部从 0 开始）。相邻 at 至少间隔 3 秒，可以留空不写满；视频后段的画面就必须配 at 较大的句子，让配音和画面同步。\n");
+        p.append("3. 口语化、短句为主，像在耳边讲故事，不要出现“画面中/截图中/这张图/我们来看看”这类暴露看图的词，不要在 voice 里写序号、括号说明或“解说：”前缀。\n");
+        p.append("4. title 不超过 16 个字，贴合视频内容；summary 一句话概括视频实际内容；screen 写这一段的画面内容简述。\n");
+        p.append("【输出格式】只输出 JSON：{\"title\":\"标题\",\"summary\":\"一句话概括\",\"segments\":[{\"at\":0,\"voice\":\"配音解说词\",\"screen\":\"画面内容简述\"}]}");
+        JSONObject ft = new JSONObject();
+        ft.put("type", "text");
+        ft.put("text", p.toString());
+        content.put(ft);
+        user.put("content", content);
+        messages.put(user);
+        body.put("messages", messages);
+
+        String contentText;
+        String usedModel = st.aiModel;
+        try {
+            contentText = VideoApi.chat(st, body, cancel);
+        } catch (VideoApi.CancelledException ce) {
+            throw ce;
+        } catch (Exception firstErr) {
+            if (cancel != null && cancel.isCancelled()) throw new VideoApi.CancelledException();
+            boolean zhipuBase = st.aiBaseUrl != null && st.aiBaseUrl.contains("bigmodel.cn");
+            // 用户不会选模型时最常见的兜底：当前模型不支持看图 / 返回为空 / 调用报错，自动改用智谱免费视觉模型 glm-4.6v-flash 再试一次
+            if (zhipuBase && !"glm-4.6v-flash".equals(st.aiModel)) {
+                body.put("model", "glm-4.6v-flash");
+                String oldModel = st.aiModel;
+                st.aiModel = "glm-4.6v-flash";
+                try {
+                    contentText = VideoApi.chat(st, body, cancel);
+                    usedModel = "glm-4.6v-flash";
+                } catch (Exception secondErr) {
+                    st.aiModel = oldModel;
+                    throw secondErr;
+                }
+            } else {
+                throw firstErr;
+            }
+        }
+        JSONObject parsed = parseJsonScript(contentText);
+        JSONArray segs = parsed.optJSONArray("segments");
+        // 先收集每段（含 AI 给的原视频时间点 at / startSec / startMs）
+        java.util.List<String[]> tmpVoices = new java.util.ArrayList<>();
+        java.util.List<Long> tmpStarts = new java.util.ArrayList<>();
+        java.util.List<String> tmpScreens = new java.util.ArrayList<>();
+        long targetMs = Math.max(3000, targetSeconds * 1000L);
+        if (segs != null) {
+            for (int i = 0; i < segs.length(); i++) {
+                Object item = segs.opt(i);
+                String voice = "";
+                String screen = "";
+                long startMs = -1;
+                if (item instanceof String) {
+                    voice = (String) item;
+                } else if (item instanceof JSONObject) {
+                    JSONObject so = (JSONObject) item;
+                    voice = so.optString("voice", so.optString("text", so.optString("narration", "")));
+                    screen = so.optString("screen", "");
+                    if (so.has("at")) startMs = Math.round(so.optDouble("at", -1) * 1000.0);
+                    else if (so.has("startSec")) startMs = Math.round(so.optDouble("startSec", -1) * 1000.0);
+                    else if (so.has("start")) startMs = Math.round(so.optDouble("start", -1) * 1000.0);
+                    else if (so.has("startMs")) startMs = so.optLong("startMs", -1);
+                }
+                voice = cleanVoice(voice);
+                if (voice.isEmpty()) continue;
+                tmpVoices.add(new String[]{voice, screen == null ? "" : screen.trim()});
+                tmpStarts.add(startMs);
+                tmpScreens.add(screen == null ? "" : screen.trim());
+            }
+        }
+        if (tmpVoices.isEmpty()) throw new Exception("AI 没有返回有效的解说词，请重试");
+        // 按时间排序（同时保持文本和画面简述对应）
+        Integer[] order = new Integer[tmpVoices.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        final java.util.List<Long> startsForSort = tmpStarts;
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() {
+            @Override public int compare(Integer a, Integer b) {
+                long sa = startsForSort.get(a), sb = startsForSort.get(b);
+                if (sa < 0) sa = Long.MAX_VALUE / 2 + a;
+                if (sb < 0) sb = Long.MAX_VALUE / 2 + b;
+                return sa < sb ? -1 : (sa > sb ? 1 : 0);
+            }
+        });
+        JSONArray cleanSegs = new JSONArray();
+        StringBuilder all = new StringBuilder();
+        int cnt = order.length;
+        long prevStart = -2000;
+        for (int k = 0; k < cnt; k++) {
+            int idx = order[k];
+            String voice = tmpVoices.get(idx)[0];
+            String screen = tmpVoices.get(idx)[1];
+            long at = tmpStarts.get(idx);
+            if (at < 0) {
+                // 模型没给时间点：均匀铺开并尽量留出呼吸空间
+                at = 300 + Math.round((double) k * (targetMs - 1200) / Math.max(1, cnt));
+            }
+            if (at < 150) at = 150;
+            if (k > 0 && at < prevStart + 900) at = prevStart + 900;
+            long maxStart = targetMs - 400;
+            if (maxStart > 0 && at > maxStart) at = maxStart;
+            long expected = Math.max(1400L, Math.min(6000L, Math.round(voice.length() * 430.0)));
+            long en = at + expected;
+            // 下一段的开始时间作为本段窗口上限，让配音能落在对应画面窗口内
+            long nextSt = Long.MAX_VALUE;
+            if (k + 1 < cnt) {
+                int nidx = order[k + 1];
+                long ns = tmpStarts.get(nidx);
+                if (ns >= 0) nextSt = Math.max(at + 700, ns);
+            }
+            if (nextSt != Long.MAX_VALUE) en = Math.min(en, Math.max(at + 800, nextSt - 30));
+            prevStart = at;
+            JSONObject c = new JSONObject();
+            c.put("voice", voice);
+            c.put("screen", screen);
+            c.put("startMs", at);
+            c.put("endMs", en);
+            cleanSegs.put(c);
+            all.append(voice);
+        }
+        String title = cleanTitle(parsed.optString("title", ""));
+        String summary = parsed.optString("summary", "").trim();
+        JSONObject out = new JSONObject();
+        out.put("title", title.isEmpty() ? "AI 精准解说" : title);
+        out.put("summary", summary.isEmpty() ? ("AI 视觉模型已根据画面生成解说 · 共 " + cleanSegs.length() + " 段") : summary);
+        out.put("mood", styleMood(styleKey));
+        out.put("tags", new JSONArray());
+        out.put("segments", cleanSegs);
+        out.put("script", all.toString());
+        out.put("styleKey", styleKey);
+        out.put("styleName", styleName(styleKey));
+        out.put("hintUsed", (hint != null && !hint.trim().isEmpty()) ? 1 : 0);
+        out.put("sourceUsed", 0);
+        out.put("sourceChars", 0);
+        out.put("timed", true);
+        out.put("aiGenerated", true);
+        out.put("aiModel", usedModel);
+        return out;
+    }
+
+    private static String styleInstruction(String key) {
+        if (STYLE_FUNNY.equals(key)) return "搞笑吐槽风：轻松幽默地吐槽画面里好笑的细节，但不低俗、不编造。";
+        if (STYLE_HYPE.equals(key)) return "热血燃向风：短句有节奏，突出画面里的高能、气势或快乐氛围。";
+        if (STYLE_WARM.equals(key)) return "走心温情风：细腻温柔，写出画面里的情绪、陪伴、温暖或甜美感。";
+        if (STYLE_SCIENCE.equals(key)) return "镜头拉片风：先描述画面实际内容，再拆解景别、光线、色彩、构图和节奏。";
+        return "爆款悬疑风：开头抓人，按画面推进讲清人物、动作和事件变化，结尾留回味。";
+    }
+
+    private static JSONObject parseJsonScript(String content) throws Exception {
+        String s = content == null ? "" : content.trim();
+        if (s.startsWith("```")) {
+            int nl = s.indexOf('\n');
+            if (nl >= 0) s = s.substring(nl + 1);
+            int end = s.lastIndexOf("```");
+            if (end >= 0) s = s.substring(0, end);
+            s = s.trim();
+        }
+        int a = s.indexOf('{'), b = s.lastIndexOf('}');
+        if (a >= 0 && b > a) {
+            try { return new JSONObject(s.substring(a, b + 1)); } catch (Exception ignored) {}
+        }
+        // 兜底：模型直接返回纯文本时，按行拆成解说句
+        JSONObject o = new JSONObject();
+        JSONArray segs = new JSONArray();
+        String[] lines = s.split("\n+");
+        for (String line : lines) {
+            String v = cleanVoice(line.replaceAll("^[0-9一二三四五六七八九十]+[、.．:：]\\s*", ""));
+            if (v.isEmpty()) continue;
+            JSONObject so = new JSONObject();
+            so.put("voice", v);
+            so.put("screen", "");
+            segs.put(so);
+        }
+        o.put("title", "AI 精准解说");
+        o.put("summary", "");
+        o.put("segments", segs);
+        return o;
+    }
+
+    private static String cleanTitle(String t) {
+        if (t == null) return "";
+        String s = t.trim();
+        s = s.replaceAll("^[《「『“\"'【\\[]+", "").replaceAll("[》」』”\"'】\\]]+$", "");
+        s = s.replace("\n", " ").trim();
+        if (s.length() > 18) s = s.substring(0, 18);
+        return s;
+    }
+
     // ------------------------------------------------------------------ 原声文案直接成稿（带时间轴）
 
     /**
@@ -545,11 +867,16 @@ public final class ScriptEngine {
      */
     public static JSONObject generate(VideoAnalyzer.Result an, int targetSeconds, String styleKey,
                                       String hint, String sourceScript, float charsPerSec) throws Exception {
+        return generate(an, targetSeconds, styleKey, hint, sourceScript, charsPerSec, 160);
+    }
+
+    public static JSONObject generate(VideoAnalyzer.Result an, int targetSeconds, String styleKey,
+                                      String hint, String sourceScript, float charsPerSec, int gapMs) throws Exception {
         if (an == null || an.beats == null || an.beats.isEmpty()) throw new Exception("没有可用的画面分析结果");
         if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
         StyleDef def = STYLES.get(styleKey);
         int n = an.beats.size();
-        int totalTarget = targetChars(targetSeconds, styleKey, charsPerSec);
+        int totalTarget = targetChars(targetSeconds, styleKey, charsPerSec, gapMs);
         int per = Math.max(10, Math.round(totalTarget / (float) n));
 
         List<String> hintClauses = parseHint(hint);

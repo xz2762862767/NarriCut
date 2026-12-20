@@ -11,18 +11,22 @@
     hype: { name: '热血燃向', emoji: '⚡', desc: '节奏拉满 · 高燃爽点' },
     warm: { name: '走心温情', emoji: '🌙', desc: '细腻共情 · 金句收尾' },
     funny: { name: '搞笑吐槽', emoji: '😂', desc: '毒舌玩梗 · 反差拉满' },
-    science: { name: '镜头拉片', emoji: '🔬', desc: '光影剪辑 · 拆解细节' }
+    science: { name: '镜头拉片', emoji: '🔬', desc: '光影剪辑 · 拆解细节' },
+    sweet: { name: '甜宠嗑糖', emoji: '😍', desc: '高甜互动 · 心动拉满' },
+    hotlist: { name: '名场面盘点', emoji: '🎬', desc: '高能合集 · 值得收藏' }
   };
-  var STYLE_ORDER = ['suspense', 'hype', 'warm', 'funny', 'science'];
+  var STYLE_ORDER = ['suspense', 'hype', 'warm', 'funny', 'science', 'sweet', 'hotlist'];
   var DEFAULT_VOICES = [
     { id: 'melo', name: '标准女声', desc: '自然清亮 · 短视频解说范', tag: '推荐', neural: true },
+    { id: 'xiaoya', name: '甜美女声', desc: '清甜自然 · 日常短视频解说', tag: '甜美', neural: true },
+    { id: 'keqing', name: '元气少女', desc: '灵动少女 · 甜宠 / 二次元片段', tag: '少女', neural: true },
     { id: 'chaowen', name: '沉稳男声', desc: '磁性低沉 · 电影旁白感', tag: '男声', neural: true },
     { id: 'system', name: '系统语音', desc: '手机自带引擎 · 备用', tag: '备用', neural: false }
   ];
   var STAGE_NAMES = ['本地画面分析', '生成解说文案', '合成神经网络配音', '渲染字幕画面', '封装最终成片'];
 
   var state = {
-    settings: { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true },
+    settings: { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
     voices: DEFAULT_VOICES.slice(),
     history: [],
     clip: null,
@@ -38,7 +42,10 @@
     videoLoadedId: null,
     videoTriedAlt: false,
     autoplayNext: false,
-    persistTimer: null
+    persistTimer: null,
+    aiModels: [],
+    aiModelsLoading: false,
+    aiModelsFetchedKey: ''
   };
 
   // ------------------------------------------------------------ 基础工具
@@ -113,11 +120,124 @@
       style: STYLES[s.style] ? s.style : 'suspense',
       layout: s.layout === 'landscape' ? 'landscape' : 'vertical',
       speed: Number(s.speed) > 0 ? Number(s.speed) : 1,
-      duck: s.duck !== false
+      duck: s.duck !== false,
+      captionMode: (s.captionMode === 'none' || s.captionMode === 'source') ? s.captionMode : 'narration',
+      crossStyle: s.crossStyle !== false,
+      aiMode: s.aiMode === true,
+      aiApiKey: String(s.aiApiKey || ''),
+      aiBaseUrl: String(s.aiBaseUrl || 'https://open.bigmodel.cn/api/paas/v4'),
+      aiModel: String(s.aiModel || 'glm-4.6v-flash'),
+      hasAiKey: !!s.hasAiKey
     };
   }
 
   function cur() { return state.settings; }
+
+  // ------------------------------------------------------------ AI 模型拉取 / 选择
+
+  var ZHIPU_RECOMMENDED_VISION = ['glm-4.6v-flash', 'glm-4.6v', 'glm-4.5v', 'glm-4v-plus', 'glm-4v-flash'];
+  function isZhipuBase() {
+    var base = ($('aiBase') && $('aiBase').value ? $('aiBase').value : (cur().aiBaseUrl || ''));
+    return !base || /bigmodel\.cn/i.test(base);
+  }
+  function isVisionModelId(id) {
+    var s = String(id || '').toLowerCase();
+    if (/cogview|cogvideo|embedding|embed|tts|voice|codegeex|charglm|rerank|moderation|kolors|wans|image-gen|video-gen/.test(s)) return false;
+    // 智谱视觉模型：glm-4v / glm-4.5v / glm-4.6v / glm-4.7v / glm-5.3v 等；其它常见视觉命名也识别
+    return /(glm-\d+(\.\d+)?v|vision|-vl|vl-|4o|omni|claude|gemini|qwen.*vl|qvq)/.test(s);
+  }
+
+  function displayAiModels() {
+    var out = [], seen = {};
+    function add(m) { if (m && !seen[m]) { seen[m] = 1; out.push(m); } }
+    if (isZhipuBase()) {
+      // 智谱 /models 往往只返回文本模型；视觉模型固定放最前面，保证一定能选到能看图的模型
+      for (var i = 0; i < ZHIPU_RECOMMENDED_VISION.length; i++) add(ZHIPU_RECOMMENDED_VISION[i]);
+    }
+    var fetched = (state.aiModels || []).slice();
+    var vision = [], normal = [];
+    for (var j = 0; j < fetched.length; j++) {
+      if (seen[fetched[j]]) continue;
+      if (isVisionModelId(fetched[j])) vision.push(fetched[j]); else normal.push(fetched[j]);
+    }
+    vision.sort(); normal.sort();
+    for (var a = 0; a < vision.length; a++) add(vision[a]);
+    for (var b = 0; b < normal.length; b++) add(normal[b]);
+    return out;
+  }
+
+  function setAiModelsHint(text) {
+    if ($('aiModelsHint')) $('aiModelsHint').textContent = text || '';
+  }
+
+  function pickDefaultVisionModel() {
+    var list = displayAiModels();
+    for (var i = 0; i < list.length; i++) if (list[i] === 'glm-4.6v-flash') return list[i];
+    for (var j = 0; j < list.length; j++) if (isVisionModelId(list[j])) return list[j];
+    return list.length ? list[0] : 'glm-4.6v-flash';
+  }
+
+  function renderAiModelChips() {
+    var wrap = $('aiModelChips');
+    if (!wrap) return;
+    var list = displayAiModels();
+    if (!list.length) { wrap.innerHTML = ''; return; }
+    var curVal = ($('aiModel') && $('aiModel').value ? $('aiModel').value : '').trim();
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var m = list[i];
+      var vision = isVisionModelId(m);
+      var label = vision ? '<span class="vision-dot">👁 视觉' + (m === 'glm-4.6v-flash' ? ' · 免费推荐' : '') + '</span> ' : '';
+      html += '<button type="button" class="' + (vision ? 'vision' : 'text-only') + (m === curVal ? ' active' : '') + '" data-ai-model="' + esc(m) + '">' + label + esc(m) + '</button>';
+    }
+    wrap.innerHTML = html;
+  }
+
+  function useZhipuFallback(reason) {
+    state.aiModels = [];
+    var curModel = ($('aiModel') && $('aiModel').value ? $('aiModel').value : '').trim();
+    if (!curModel || !isVisionModelId(curModel) || curModel.indexOf('glm-') !== 0) {
+      if ($('aiModel')) $('aiModel').value = 'glm-4.6v-flash';
+    }
+    renderAiModelChips();
+    setAiModelsHint('在线拉取失败（' + (reason || '未知原因') + '）；已固定列出智谱推荐视觉模型，直接点选 glm-4.6v-flash（免费、支持看图）即可');
+  }
+
+  function fetchAiModels(manual) {
+    if (state.aiModelsLoading) return;
+    var key = ($('aiKey') ? $('aiKey').value : '').trim();
+    var base = ($('aiBase') ? $('aiBase').value : '').trim() || 'https://open.bigmodel.cn/api/paas/v4';
+    if (!key) {
+      if (manual) toast('请先填写 API Key，再点拉取模型');
+      return;
+    }
+    if (!Native.fetchAiModels) {
+      if (manual) { useZhipuFallback('当前环境不支持在线拉取'); }
+      return;
+    }
+    state.aiModelsLoading = true;
+    state.aiModelsFetchedKey = key + '|' + base;
+    var btn = $('fetchModelsBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ 拉取中…'; }
+    setAiModelsHint('正在向 ' + base + ' 拉取可用模型…');
+    try { Native.fetchAiModels(key, base); } catch (e) {
+      state.aiModelsLoading = false;
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 用 Key 拉取可用模型'; }
+      if (manual) useZhipuFallback('调用失败');
+    }
+  }
+
+  function renderAiInputs() {
+    if ($('aiKey')) $('aiKey').value = cur().aiApiKey || '';
+    if ($('aiBase')) $('aiBase').value = cur().aiBaseUrl || 'https://open.bigmodel.cn/api/paas/v4';
+    if ($('aiModel')) $('aiModel').value = cur().aiModel || 'glm-4.6v-flash';
+    renderAiModelChips();
+    if ($('aiModel') && !isVisionModelId($('aiModel').value) && isZhipuBase()) {
+      // 之前选过文本模型（如 glm-5.3-flashx）导致生成失败：自动改回推荐的视觉模型
+      $('aiModel').value = 'glm-4.6v-flash';
+      renderAiModelChips();
+    }
+  }
 
   function currentVoice() {
     var id = cur().voice;
@@ -152,7 +272,9 @@
   function persistSettings(silent) {
     var payload = {
       voice: cur().voice, style: cur().style, layout: cur().layout,
-      speed: cur().speed, duck: cur().duck
+      speed: cur().speed, duck: cur().duck,
+      captionMode: cur().captionMode, crossStyle: cur().crossStyle,
+      aiMode: cur().aiMode, aiApiKey: cur().aiApiKey, aiBaseUrl: cur().aiBaseUrl, aiModel: cur().aiModel
     };
     var out = '';
     try { out = Native.saveSettings(JSON.stringify(payload)); } catch (e) {
@@ -218,7 +340,7 @@
       var playing = mine && p.state === 'playing';
       var loading = mine && p.state === 'loading';
       html += '<div class="voice-card' + (active ? ' active' : '') + '" role="button" tabindex="0" data-voice="' + esc(v.id) + '">' +
-        '<div class="voice-avatar ' + esc(v.id) + '">' + (v.id === 'melo' ? '女' : v.id === 'chaowen' ? '男' : '系') + '</div>' +
+        '<div class="voice-avatar ' + esc(v.id) + '">' + (v.id === 'chaowen' ? '男' : v.id === 'system' ? '系' : '女') + '</div>' +
         '<div class="voice-main">' +
           '<div class="voice-name-row"><b>' + esc(v.name) + '</b><span class="voice-tag">' + esc(v.tag || '') + '</span></div>' +
           '<div class="voice-desc">' + esc(v.desc || '') + '</div>' +
@@ -285,6 +407,23 @@
     for (var j = 0; j < ss.length; j++) ss[j].classList.toggle('active', Math.abs(Number(ss[j].dataset.speed) - cur().speed) < 0.01);
     $('duckSwitch').classList.toggle('on', cur().duck);
     $('duckSwitch').setAttribute('aria-checked', cur().duck ? 'true' : 'false');
+    var cs = $('captionSeg') ? $('captionSeg').querySelectorAll('button') : [];
+    for (var k = 0; k < cs.length; k++) cs[k].classList.toggle('active', cs[k].dataset.caption === cur().captionMode);
+    if ($('crossSwitch')) {
+      $('crossSwitch').classList.toggle('on', cur().crossStyle);
+      $('crossSwitch').setAttribute('aria-checked', cur().crossStyle ? 'true' : 'false');
+    }
+    var ms = $('modeSeg') ? $('modeSeg').querySelectorAll('button') : [];
+    for (var m = 0; m < ms.length; m++) ms[m].classList.toggle('active', (ms[m].dataset.mode === 'ai') === !!cur().aiMode);
+    if ($('modeHint')) {
+      if (!cur().aiMode) {
+        $('modeHint').textContent = '本地离线免费：识别原声 / 画面场景自动解说；真正按画面人物、动作、剧情来写，请选 AI 精准解说（需在设置里填免费 API Key）。';
+      } else if (!cur().aiApiKey) {
+        $('modeHint').textContent = '还没有填写 AI API Key：请到「设置 → AI 精准解说」填好并保存（推荐智谱 glm-4.6v-flash 免费模型），否则会退回本地离线解说。';
+      } else {
+        $('modeHint').textContent = 'AI 精准解说已开启：将抽取关键画面帧交给 ' + (cur().aiModel || '视觉模型') + ' 真正看懂画面后写解说词（仅此模式需要联网）。';
+      }
+    }
   }
 
   function renderUpload() {
@@ -488,7 +627,7 @@
     } else {
       var sec = effectiveTargetSec();
       var eta = sec <= 30 ? '约 40 秒~1 分钟' : (sec <= 60 ? '约 1~2 分钟' : (sec <= 120 ? '约 2~4 分钟' : '约 3~6 分钟'));
-      note = '约 ' + sec + ' 秒 · ' + (cur().layout === 'landscape' ? '横屏 16:9' : '竖屏 9:16') + ' · ' +
+      note = (cur().aiMode ? 'AI 精准解说 · ' : '本地离线 · ') + '约 ' + sec + ' 秒 · ' + (cur().layout === 'landscape' ? '横屏 16:9' : '竖屏 9:16') + ' · ' +
         STYLES[cur().style].name + ' · ' + currentVoice().name + ' · 预计 ' + eta +
         (sec > 60 ? ' · 长视频请保持前台' : '');
     }
@@ -549,6 +688,7 @@
     $('spTitle').textContent = ev.title || '解说文案';
     $('spText').textContent = text;
     var badges = [];
+    if (ev.aiGenerated) badges.push('AI 视觉模型已看懂画面并撰写');
     if (ev.timed) {
       badges.push('原声台词直接成稿 ' + ((ev.segments && ev.segments.length) || ev.sourceUsed || 0) + ' 句');
       badges.push('不添加串词 · 按原时间轴同步');
@@ -557,6 +697,9 @@
     } else {
       badges.push('画面智能解说 · 自动匹配氛围');
     }
+    if (ev.crossStyle) badges.push(ev.crossSkipped ? '交叉式解说 · 留白处听原声' : '交叉式解说 · 原声与旁白交替');
+    if (ev.captionMode === 'none') badges.push('成片不显示字幕');
+    else if (ev.captionMode === 'source') badges.push('字幕同步视频原声');
     if (ev.hintUsed > 0) badges.push('已结合 ' + ev.hintUsed + ' 条看点');
     if (ev.charsPerSec) badges.push('实测语速 ' + ev.charsPerSec + ' 字/秒');
     if (ev.targetSec) badges.push('目标 ' + ev.targetSec + ' 秒');
@@ -797,6 +940,31 @@
           toast('删除失败');
         }
         break;
+      case 'ai_models':
+        state.aiModelsLoading = false;
+        if ($('fetchModelsBtn')) { $('fetchModelsBtn').disabled = false; $('fetchModelsBtn').textContent = '🔄 用 Key 拉取可用模型'; }
+        if (ev.ok && ev.models && ev.models.length) {
+          state.aiModels = ev.models;
+          var visionCount = 0;
+          for (var mi = 0; mi < ev.models.length; mi++) if (isVisionModelId(ev.models[mi])) visionCount++;
+          var curM = ($('aiModel') && $('aiModel').value ? $('aiModel').value : '').trim();
+          // 关键：绝不自动选中不支持看图的文本模型；当前模型为空、不在列表里、或属于拉取到的非视觉模型时，自动改成推荐视觉模型
+          if (!curM || displayAiModels().indexOf(curM) < 0 || (ev.models.indexOf(curM) >= 0 && !isVisionModelId(curM))) {
+            if ($('aiModel')) $('aiModel').value = pickDefaultVisionModel();
+          }
+          renderAiModelChips();
+          if (visionCount > 0) {
+            setAiModelsHint('已拉取 ' + ev.models.length + ' 个模型（含 ' + visionCount + ' 个视觉模型）；已优先显示 👁视觉 模型，直接点选即可，推荐 glm-4.6v-flash');
+          } else {
+            setAiModelsHint('已拉取 ' + ev.models.length + ' 个账号模型，但接口返回里没有视觉模型（多为文本模型，不能看图）；已固定保留前面的智谱视觉模型，请直接选 glm-4.6v-flash（免费推荐）');
+          }
+        } else {
+          var reason = ev.message || '接口未返回模型';
+          if (isZhipuBase()) useZhipuFallback(reason);
+          else { setAiModelsHint('拉取失败：' + reason + '，请手动填写支持看图的视觉模型名'); }
+          if ($('aiModel') && !isVisionModelId($('aiModel').value)) $('aiModel').value = '';
+        }
+        break;
       case 'toast':
         if (ev.message) toast(ev.message);
         break;
@@ -849,6 +1017,11 @@
       toast('请先上传一段视频');
       return;
     }
+    if (cur().aiMode && !cur().aiApiKey) {
+      switchTab('settings');
+      toast('AI 精准解说需要先在设置里填写 API Key；不想填可切回本地离线解说');
+      return;
+    }
     state.error = null;
     if (state.persistTimer) { clearTimeout(state.persistTimer); state.persistTimer = null; }
     persistSettings(true);
@@ -878,6 +1051,9 @@
       speed: cur().speed,
       voice: cur().voice,
       duckPct: cur().duck ? 28 : 0,
+      captionMode: cur().captionMode,
+      crossStyle: cur().crossStyle,
+      aiMode: !!cur().aiMode,
       hint: ($('plotHint') && $('plotHint').value ? $('plotHint').value : '').trim()
     };
     try {
@@ -959,9 +1135,19 @@
     for (var i = 0; i < pages.length; i++) pages[i].classList.toggle('active', pages[i].id === 'page-' + tab);
     var tabs = document.querySelectorAll('.tabbar .tab');
     for (var j = 0; j < tabs.length; j++) tabs[j].classList.toggle('active', tabs[j].dataset.tab === tab);
-    if (tab === 'works') {
+    if (tab === 'settings') {
+      renderAiInputs();
+      renderOptionSegs();
+      // 已有 Key 且还没拉取过模型：进入设置页自动拉取一次
+      var autoKey = cur().aiApiKey || '';
+      var autoBase = cur().aiBaseUrl || 'https://open.bigmodel.cn/api/paas/v4';
+      if (autoKey && autoKey.length >= 8 && state.aiModelsFetchedKey !== autoKey + '|' + autoBase) {
+        setTimeout(function () { if (state.page === 'settings') fetchAiModels(false); }, 120);
+      }
+    } else if (tab === 'works') {
       renderWorks();
     } else if (tab === 'create') {
+      renderOptionSegs();
       renderHero();
       renderCTA();
       renderDurSeg();
@@ -1083,6 +1269,70 @@
       });
     }
 
+    // 解说模式：本地 / AI 精准
+    if ($('modeSeg')) {
+      $('modeSeg').addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button') : null;
+        if (!b) return;
+        state.settings.aiMode = b.dataset.mode === 'ai';
+        renderOptionSegs();
+        renderCTA();
+        schedulePersist();
+        if (state.settings.aiMode && !state.settings.aiApiKey) {
+          toast('AI 精准解说需要 API Key，请到「设置」填写（推荐智谱免费 glm-4.6v-flash）');
+        }
+      });
+    }
+    if ($('fetchModelsBtn')) {
+      $('fetchModelsBtn').addEventListener('click', function () { fetchAiModels(true); });
+    }
+    if ($('aiModelChips')) {
+      $('aiModelChips').addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button[data-ai-model]') : null;
+        if (!b) return;
+        if ($('aiModel')) $('aiModel').value = b.dataset.aiModel;
+        renderAiModelChips();
+        if (isVisionModelId(b.dataset.aiModel)) toast('已选择视觉模型：' + b.dataset.aiModel);
+        else toast('注意：' + b.dataset.aiModel + ' 可能不支持看图，建议改选带 👁视觉 的 glm-4.6v-flash');
+      });
+    }
+    if ($('aiModel')) {
+      $('aiModel').addEventListener('input', renderAiModelChips);
+    }
+    if ($('aiKey')) {
+      $('aiKey').addEventListener('change', function () {
+        state.aiModelsFetchedKey = '';
+        if (($('aiKey').value || '').trim().length >= 8) fetchAiModels(false);
+      });
+    }
+    if ($('saveAiBtn')) {
+      $('saveAiBtn').addEventListener('click', function () {
+        try {
+          if (Native.stopVoicePreview) Native.stopVoicePreview();
+        } catch (e0) {}
+        state.preview = { voice: null, state: null, message: '' };
+        state.settings.aiApiKey = ($('aiKey').value || '').trim();
+        state.settings.aiBaseUrl = ($('aiBase').value || '').trim() || 'https://open.bigmodel.cn/api/paas/v4';
+        state.settings.aiModel = ($('aiModel').value || '').trim() || 'glm-4.6v-flash';
+        if (persistSettings(false)) {
+          renderOptionSegs();
+          renderCTA();
+          toast(state.settings.hasAiKey ? 'AI 配置已保存 ✓' : '已保存（API Key 为空，AI 模式不可用）');
+          if (state.settings.hasAiKey && !state.aiModels.length) {
+            state.aiModelsFetchedKey = '';
+            fetchAiModels(false);
+          }
+        }
+      });
+    }
+    if ($('aiToggleKey')) {
+      $('aiToggleKey').addEventListener('click', function () {
+        var inp = $('aiKey');
+        if (inp.type === 'password') { inp.type = 'text'; this.textContent = '隐藏'; }
+        else { inp.type = 'password'; this.textContent = '显示'; }
+      });
+    }
+
     // 设置页：复制 QQ / 群号 / 开源链接，打开开源地址
     document.addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('.copy-btn') : null;
@@ -1156,6 +1406,22 @@
       renderOptionSegs();
       schedulePersist();
     });
+    if ($('captionSeg')) {
+      $('captionSeg').addEventListener('click', function (e) {
+        var b = e.target.closest ? e.target.closest('button') : null;
+        if (!b) return;
+        state.settings.captionMode = (b.dataset.caption === 'none' || b.dataset.caption === 'source') ? b.dataset.caption : 'narration';
+        renderOptionSegs();
+        schedulePersist();
+      });
+    }
+    if ($('crossSwitch')) {
+      $('crossSwitch').addEventListener('click', function () {
+        state.settings.crossStyle = !state.settings.crossStyle;
+        renderOptionSegs();
+        schedulePersist();
+      });
+    }
 
     // 生成 / 取消
     $('startBtn').addEventListener('click', startJob);

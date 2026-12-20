@@ -477,10 +477,10 @@ public class MainActivity extends Activity {
                 o.put("settings", Settings.load(MainActivity.this).toJson());
                 o.put("history", HistoryStore.loadJson(MainActivity.this));
                 o.put("engine", FilmEngine.get(MainActivity.this).getState());
-                o.put("version", "2.0.0");
+                o.put("version", "3.0.0");
                 o.put("sdk", Build.VERSION.SDK_INT);
                 JSONArray voices = new JSONArray();
-                String[] ids = new String[]{LocalTts.VOICE_MELO, LocalTts.VOICE_CHAOWEN, LocalTts.VOICE_SYSTEM};
+                String[] ids = new String[]{LocalTts.VOICE_MELO, LocalTts.VOICE_XIAOYA, LocalTts.VOICE_KEQING, LocalTts.VOICE_CHAOWEN, LocalTts.VOICE_SYSTEM};
                 for (String id : ids) {
                     JSONObject v = new JSONObject();
                     v.put("id", id);
@@ -685,6 +685,38 @@ public class MainActivity extends Activity {
                 return;
             }
             shareOnUi(id);
+        }
+
+        @JavascriptInterface
+        public void fetchAiModels(final String apiKey, final String baseUrl) {
+            pool.execute(new Runnable() {
+                @Override public void run() {
+                    JSONObject ev = new JSONObject();
+                    try {
+                        java.util.List<String> models = VideoApi.listModels(apiKey, baseUrl);
+                        JSONArray arr = new JSONArray();
+                        for (String m : models) arr.put(m);
+                        ev.put("type", "ai_models");
+                        ev.put("ok", true);
+                        ev.put("models", arr);
+                    } catch (Throwable t) {
+                        String msg = t.getMessage() == null ? "拉取模型失败" : t.getMessage();
+                        if (t instanceof VideoApi.ApiException) {
+                            int st = ((VideoApi.ApiException) t).httpStatus;
+                            if (st == 401) msg = "API Key 无效或已过期（401）";
+                            else if (st == 403) msg = "没有权限拉取模型（403）：" + msg;
+                            else if (st == 404) msg = "该接口不支持拉取模型（404），请手动填写模型名";
+                            else if (st == 429) msg = "请求太频繁或额度不足（429）";
+                        }
+                        try {
+                            ev.put("type", "ai_models");
+                            ev.put("ok", false);
+                            ev.put("message", msg);
+                        } catch (Exception ignored) {}
+                    }
+                    dispatch(ev);
+                }
+            });
         }
 
         @JavascriptInterface
