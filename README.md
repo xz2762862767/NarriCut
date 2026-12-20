@@ -9,6 +9,19 @@
 
 ---
 
+## 下载
+
+- **APK 安装包（约 211MB）**：  
+  [NarriCut-v2.0.0.apk](https://github.com/xz2762862767/NarriCut/releases/download/v2.0.0/NarriCut-v2.0.0.apk)  
+  所有版本见 [Releases](https://github.com/xz2762862767/NarriCut/releases)。
+- **源码**：  
+  `git clone https://github.com/xz2762862767/NarriCut.git`
+
+安装要求：Android 8.0 及以上，arm64-v8a 手机；首次生成时会释放离线模型，请预留约 500MB 可用空间。  
+SHA-256（NarriCut-v2.0.0.apk）：`9a8e74590bad0ce393fc10182c9e3fcc4250d6413296a29ae01ffa75c3f552cb`
+
+---
+
 ## 功能
 
 - **视频原声文案提取（离线 ASR）**：内置 SenseVoice-Small 中英日韩粤 int8 模型，自动把视频里的原声对白转成带标点的文案。
@@ -32,7 +45,7 @@
         ├─ 识别到清晰人声：原声文案直接作为解说词（不加串词）→ 逐句配音（按原时间窗口微调语速）→ 按原时间轴落位
         └─ 短视频 / 无清晰人声 / 原声很少：画面场景智能分析（雪景 / 双人温馨 / 城市 / 人海 / 自然）+ 补充看点 → 自动生成完整解说词 → 逐句配音 → 补尾对齐
   → 原声压低混音（原声文案模式 ≤10%，避免双声道叠字）
-  → OpenGL 渲染画面 / 标题卡 / 居中字幕
+  → OpenGL 渲染画面 / 居中字幕（不显示标题卡与水印）
   → 封装 MP4 入库（作品库 / 保存相册 / 分享）
 ```
 
