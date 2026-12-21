@@ -112,10 +112,11 @@ public final class FilmEngine {
     }
 
     private static String normStyle(String s) {
-        if (ScriptEngine.STYLE_FUNNY.equals(s) || ScriptEngine.STYLE_HYPE.equals(s)
+        if (ScriptEngine.STYLE_STORY.equals(s) || ScriptEngine.STYLE_FUNNY.equals(s) || ScriptEngine.STYLE_HYPE.equals(s)
                 || ScriptEngine.STYLE_WARM.equals(s) || ScriptEngine.STYLE_SCIENCE.equals(s)
-                || ScriptEngine.STYLE_SWEET.equals(s) || ScriptEngine.STYLE_LIST.equals(s)) return s;
-        return ScriptEngine.STYLE_SUSPENSE;
+                || ScriptEngine.STYLE_SWEET.equals(s) || ScriptEngine.STYLE_LIST.equals(s)
+                || ScriptEngine.STYLE_SUSPENSE.equals(s)) return s;
+        return ScriptEngine.STYLE_STORY;
     }
 
     private static float calibRate(TtsSynthesizer.WavPcm w) {
@@ -138,14 +139,14 @@ public final class FilmEngine {
             String videoPath = plan.optString("videoPath", "");
             File source = new File(videoPath);
             if (videoPath.isEmpty() || !source.exists()) throw new JobError("请先上传一个影视片段");
-            String style = normStyle(plan.optString("style", ScriptEngine.STYLE_SUSPENSE));
+            String style = normStyle(plan.optString("style", ScriptEngine.STYLE_STORY));
             boolean vertical = !"landscape".equals(plan.optString("layout", "vertical"));
             int targetSecOpt = plan.optInt("durationSec", 0);
             float speed = (float) plan.optDouble("speed", 1.0);
             if (speed < 0.7f) speed = 0.75f;
             if (speed > 1.45f) speed = 1.3f;
             String voice = LocalTts.normalizeVoice(plan.optString("voice", LocalTts.VOICE_MELO));
-            int duckPct = plan.has("duckPct") ? plan.optInt("duckPct", 28) : 28;
+            int duckPct = plan.has("duckPct") ? plan.optInt("duckPct", 20) : 20;
             if (duckPct < 0) duckPct = 0;
             if (duckPct > 100) duckPct = 100;
             String captionMode = plan.optString("captionMode", "narration");
@@ -273,6 +274,18 @@ public final class FilmEngine {
                     LocalTts.release();
                     usedVoice = "";
                 }
+            } else if (LocalTts.isOnline(voice)) {
+                try {
+                    emitProgress(0, 14, "正在联网连接「" + LocalTts.displayName(voice) + "」并校准语速…");
+                    TtsSynthesizer.WavPcm cw = EdgeTts.synthesize(workDir, voice, ScriptEngine.CALIB_TEXT, speed);
+                    checkCancelled();
+                    charsPerSec = calibRate(cw);
+                    usedVoice = voice;
+                } catch (Exception e) {
+                    if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
+                    fallbackReason = e.getMessage() == null ? "在线配音不可用" : e.getMessage();
+                    usedVoice = "";
+                }
             }
             if (usedVoice.isEmpty()) {
                 try {
@@ -289,7 +302,7 @@ public final class FilmEngine {
                     String m = e.getMessage() == null ? "系统语音不可用" : e.getMessage();
                     throw new JobError(fallbackReason.isEmpty()
                             ? ("配音引擎不可用：" + shorten(m, 60))
-                            : ("配音引擎不可用：内置神经网络配音失败（" + shorten(fallbackReason, 40) + "），系统语音也不可用（" + shorten(m, 30) + "）"));
+                            : ("配音引擎不可用：" + (LocalTts.isOnline(voice) ? "在线配音失败（" : "内置神经网络配音失败（") + shorten(fallbackReason, 40) + "），系统语音也不可用（" + shorten(m, 30) + "）"));
                 }
             }
             final String chosenVoice = usedVoice;
@@ -338,14 +351,51 @@ public final class FilmEngine {
             JSONObject script;
             if (useAi) {
                 emitProgress(1, 34, "AI 正在逐帧看懂画面内容，并撰写围绕本视频的精准解说词…");
-                int fc = Math.max(8, Math.min(12, Math.round(targetSec / 5f)));
+                int fc = Math.max(6, Math.min(16, Math.round(targetSec / 6.5f)));
                 VideoApi.CancelCheck aiCancel = new VideoApi.CancelCheck() {
                     @Override public boolean isCancelled() { return cancelled; }
                 };
-                List<FrameExtractor.Frame> aiFrames = FrameExtractor.extract(source, analyzeDurMs, fc, 768, null, new FrameExtractor.CancelCheck() {
+                List<FrameExtractor.Frame> aiFrames = FrameExtractor.extract(source, analyzeDurMs, fc, 640, null, new FrameExtractor.CancelCheck() {
                     @Override public void check() throws Exception { checkCancelled(); }
                 });
-                script = ScriptEngine.generateWithAi(settings, aiFrames, targetSec, scriptStyle, hint, aiCancel);
+                try {
+                    script = ScriptEngine.generateWithAi(settings, aiFrames, targetSec, scriptStyle, hint, aiCancel);
+                } catch (Exception aiErr) {
+                    if (cancelled || aiErr instanceof VideoApi.CancelledException || aiErr instanceof InterruptedException
+                            || "cancelled".equals(aiErr.getMessage())) throw aiErr;
+                    // AI 被限流/额度不足/网络异常/格式异常时不再让整条成片失败：自动改用本地离线画面智能解说继续生成
+                    String why = "AI 接口暂时不可用";
+                    if (aiErr instanceof VideoApi.ApiException) {
+                        int ast = ((VideoApi.ApiException) aiErr).httpStatus;
+                        if (ast == 429) why = "AI 接口被限流或额度不足（429）";
+                        else if (ast == 401) why = "API Key 无效（401）";
+                        else if (ast == 403) why = "AI 接口无权限（403）";
+                        else why = "AI 接口异常（" + (aiErr.getMessage() == null ? "未知" : shorten(aiErr.getMessage(), 18)) + "）";
+                    } else if (aiErr.getMessage() != null && !aiErr.getMessage().trim().isEmpty()) {
+                        why = shorten(aiErr.getMessage(), 24);
+                    }
+                    emitProgress(1, 34, why + "，已自动切换为本地离线画面解说继续生成…");
+                    if (analysis == null) {
+                        final int[] lastOverall = {34};
+                        VideoAnalyzer.CancelCheck vc = new VideoAnalyzer.CancelCheck() {
+                            @Override public void check() throws Exception { checkCancelled(); }
+                        };
+                        VideoAnalyzer.Progress vp1 = new VideoAnalyzer.Progress() {
+                            @Override public void onProgress(int done, int total, String message) {
+                                int overall = 34 + (int) Math.round(4.0 * done / Math.max(1, total));
+                                if (overall > lastOverall[0]) lastOverall[0] = overall;
+                                emitProgress(0, lastOverall[0], message);
+                            }
+                        };
+                        analysis = VideoAnalyzer.analyze(source, analyzeDurMs, segCount, vp1, vc);
+                        checkCancelled();
+                    }
+                    script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec, autoGapMs);
+                    script.put("aiFallback", true);
+                    script.put("aiError", why);
+                    String sum = script.optString("summary", "");
+                    script.put("summary", (sum.isEmpty() ? "" : sum + " ") + "（" + why + "，本片已自动改用本地离线画面智能解说）");
+                }
                 checkCancelled();
             } else if (timedMode) {
                 emitProgress(1, 34, "正在整理视频原声文案（只保留视频里说的话，不添加串词）…");
@@ -362,8 +412,12 @@ public final class FilmEngine {
             JSONArray segsJson = script.optJSONArray("segments");
             List<String> texts = new ArrayList<>();
             List<Long> starts = new ArrayList<>();
+            List<Long> ends = new ArrayList<>();
+            List<JSONObject> segObjs = new ArrayList<>();
             List<Float> segSpeeds = new ArrayList<>();
+            List<Long> segSlots = new ArrayList<>();
             boolean isTimed = script.optBoolean("timed", false);
+            boolean aiTimed = useAi && isTimed;
             if (segsJson != null) {
                 for (int i = 0; i < segsJson.length(); i++) {
                     JSONObject so = segsJson.optJSONObject(i);
@@ -374,19 +428,53 @@ public final class FilmEngine {
                             long en = so.has("endMs") ? so.optLong("endMs", -1) : -1L;
                             texts.add(v);
                             starts.add(st);
-                            // 原声文案模式：按这一句在原视频里占用的时长，微调这一句的配音语速，让它正好落在原时间窗口内
-                            float segSpeed = speed;
-                            if (isTimed && st >= 0 && en > st && charsPerSec > 2.5f) {
-                                float estSec = v.length() / charsPerSec;
-                                float slotSec = Math.max(0.7f, (en - st) / 1000f);
-                                segSpeed = speed * (estSec / slotSec);
-                                if (segSpeed < 0.78f) segSpeed = 0.78f;
-                                if (segSpeed > 1.48f) segSpeed = 1.48f;
-                            }
-                            segSpeeds.add(segSpeed);
+                            ends.add(en);
+                            segObjs.add(so);
                         }
                     }
                 }
+            }
+            final long desiredTimelineMs = targetSec * 1000L;
+            // AI 精准解说：把 AI 给的画面锚点重新排成顺滑、不抢拍也不大段空窗的解说时间线
+            if (aiTimed && !texts.isEmpty()) {
+                smoothAiTimeline(segObjs, texts, starts, ends, desiredTimelineMs, charsPerSec, crossStyle);
+            }
+            // 逐句确定配音语速与“画面窗口”：
+            //  · AI 精准解说：保持用户设定语速一致，不再为了凑时间故意拖慢；只有这句话自然读完会超过下一句画面锚点（或片尾）时才适度加快，
+            //    这样每句都在它对应的画面上说完，不会越到下一个镜头里。
+            //  · 原声文案模式：按这一句在原视频里的时间窗口匹配语速。
+            int segTotal = texts.size();
+            for (int i = 0; i < segTotal; i++) {
+                String v = texts.get(i);
+                long st = starts.get(i);
+                long en = ends.get(i);
+                float segSpeed = speed;
+                long slotMs = -1L;
+                if (isTimed && st >= 0 && charsPerSec > 2.5f) {
+                    if (aiTimed) {
+                        long nextStart = Long.MAX_VALUE;
+                        for (int j = i + 1; j < segTotal; j++) {
+                            long s2 = starts.get(j);
+                            if (s2 > st) { nextStart = s2; break; }
+                        }
+                        long boundary = nextStart != Long.MAX_VALUE ? Math.min(nextStart, desiredTimelineMs) : desiredTimelineMs;
+                        slotMs = Math.max(800L, boundary - st - 220L);
+                        float estSec = v.length() / charsPerSec;
+                        float slotSec = slotMs / 1000f;
+                        if (estSec > slotSec) {
+                            segSpeed = Math.min(1.42f, Math.max(speed, speed * estSec / slotSec * 1.02f));
+                        }
+                    } else if (en > st) {
+                        slotMs = Math.max(700L, en - st);
+                        float estSec = v.length() / charsPerSec;
+                        float slotSec = slotMs / 1000f;
+                        segSpeed = speed * (estSec / slotSec);
+                        if (segSpeed < 0.82f) segSpeed = 0.82f;
+                        if (segSpeed > 1.42f) segSpeed = 1.42f;
+                    }
+                }
+                segSpeeds.add(segSpeed);
+                segSlots.add(slotMs);
             }
             if (texts.isEmpty()) throw new JobError("解说文案生成失败，请重试");
             String title = script.optString("title", "高能名场面");
@@ -412,6 +500,7 @@ public final class FilmEngine {
             scriptEv.put("crossSkipped", crossSkipped);
             scriptEv.put("captionMode", captionMode);
             scriptEv.put("aiGenerated", script.optBoolean("aiGenerated", false));
+            scriptEv.put("aiFallback", script.optBoolean("aiFallback", false));
             scriptEv.put("charsPerSec", script.optDouble("charsPerSec", charsPerSec));
             scriptEv.put("voiceName", LocalTts.displayName(chosenVoice));
             scriptEv.put("targetSec", targetSec);
@@ -424,12 +513,22 @@ public final class FilmEngine {
             if (LocalTts.isNeural(chosenVoice)) {
                 try {
                     emitProgress(2, 42, "正在用「" + LocalTts.displayName(chosenVoice) + "」合成解说配音…");
-                    segs = synthesizeNeural(chosenVoice, texts, starts, segSpeeds, speed, workDir);
+                    segs = synthesizeNeural(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
                 } catch (Exception e) {
                     if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
                     fallbackReason = "内置配音合成失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage());
                     segs = null;
                     LocalTts.release();
+                }
+            }
+            if (LocalTts.isOnline(chosenVoice)) {
+                try {
+                    emitProgress(2, 42, "正在联网合成「" + LocalTts.displayName(chosenVoice) + "」在线配音…");
+                    segs = synthesizeOnline(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
+                } catch (Exception e) {
+                    if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
+                    fallbackReason = "在线配音不可用：" + (e.getMessage() == null ? "网络异常" : e.getMessage());
+                    segs = null;
                 }
             }
             if (segs == null) {
@@ -438,12 +537,14 @@ public final class FilmEngine {
                     if (sysTts == null) sysTts = new TtsSynthesizer(ctx);
                     if (LocalTts.isNeural(chosenVoice)) {
                         emitProgress(2, 43, "内置神经网络配音不可用，已自动改用系统语音（" + shorten(fallbackReason, 28) + "）");
+                    } else if (LocalTts.isOnline(chosenVoice)) {
+                        emitProgress(2, 43, "在线配音不可用，已自动改用系统语音（" + shorten(fallbackReason, 28) + "）");
                     } else if (!fallbackReason.isEmpty()) {
                         emitProgress(2, 43, "已使用系统语音配音（" + shorten(fallbackReason, 28) + "）");
                     } else {
                         emitProgress(2, 43, "正在用手机系统语音合成解说配音…");
                     }
-                    segs = synthesizeSystem(sysTts, texts, starts, segSpeeds, speed, workDir);
+                    segs = synthesizeSystem(sysTts, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
                     usedVoice = LocalTts.VOICE_SYSTEM;
                 } catch (Exception e) {
                     if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
@@ -457,6 +558,7 @@ public final class FilmEngine {
             LocalTts.release();
             checkCancelled();
             if (segs == null || segs.isEmpty()) throw new JobError("配音合成失败，请重试");
+            normalizeSegsLoudness(segs);
             emitProgress(2, 67, "解说配音已合成（" + LocalTts.displayName(usedVoice) + "）");
 
             // ---------- 阶段 3：时间线 + 混音 + 渲染
@@ -467,8 +569,10 @@ public final class FilmEngine {
             if (useTimedLayout) {
                 // AI 精准解说 / 原声文案都带时间戳：每句旁白按它对应的原视频时间点落位，画面说到哪、解说就同步到哪
                 narr = AudioMixer.buildNarrationTimed(segs, vertical, desiredMs);
-                // 原声文案模式里原声有同一段台词，压低到 10% 以内做环境底，避免“双声道叠字/回音”；AI 模式保持用户设置的原声比例
+                // 原声文案模式里原声有同一段台词，压低到 10% 以内做环境底，避免“双声道叠字/回音”；
+                // AI 模式把原声压到 ≤20%，保证解说清晰明亮、不被原片盖住
                 if (timedMode && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 10);
+                if (aiTimed && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 20);
                 emitProgress(3, 69, useAi ? "正在把 AI 解说按对应画面的时间点对齐配音与画面…" : "正在按原视频时间轴对齐配音与画面…");
             } else {
                 // 交叉式解说：段间留白 2.2 秒（原声恢复），普通模式维持 160ms
@@ -543,7 +647,8 @@ public final class FilmEngine {
                 cueArr.put(co);
             }
             item.subtitles = cueArr.toString();
-            item.model = useAi ? ("AI精准解说 · " + settings.aiModel) : LocalTts.engineName(usedVoice);
+            item.model = script.optBoolean("aiFallback", false) ? "本地画面智能解说（AI限流自动回退）"
+                    : (useAi ? ("AI精准解说 · " + settings.aiModel) : LocalTts.engineName(usedVoice));
             item.resolution = outW + "×" + outH;
             item.ratio = vertical ? "9:16" : "16:9";
             item.width = outW;
@@ -626,25 +731,202 @@ public final class FilmEngine {
 
     // ------------------------------------------------------------------ 配音
 
-    private List<AudioMixer.SegAudio> synthesizeNeural(final String voice, List<String> texts, List<Long> starts, List<Float> segSpeeds, float speed, File dir) throws Exception {
+    /** 把 AI 给的画面锚点重排成顺滑的解说时间线：同一帧挤在一起的句子均匀摊开、句间不抢拍，避免忽快忽慢和长时间空窗。 */
+    private static void smoothAiTimeline(List<JSONObject> objs, List<String> texts, List<Long> starts, List<Long> ends,
+                                         long targetMs, float charsPerSec, boolean crossStyle) {
+        int n = texts.size();
+        if (n == 0 || targetMs < 2000) return;
+        double cps = Math.max(2.5, Math.min(9.0, charsPerSec));
+        long[] anchor = new long[n];
+        for (int i = 0; i < n; i++) {
+            long a = starts.get(i) == null ? -1L : starts.get(i);
+            anchor[i] = a >= 0 ? a : -1L;
+        }
+        // 缺失锚点线性插值
+        boolean anyKnown = false;
+        for (long a : anchor) if (a >= 0) { anyKnown = true; break; }
+        if (!anyKnown) {
+            for (int i = 0; i < n; i++) anchor[i] = 900 + Math.round((targetMs - 2500.0) * i / Math.max(1, n));
+        } else {
+            int prev = -1;
+            for (int i = 0; i < n; i++) {
+                if (anchor[i] >= 0) { prev = i; continue; }
+                int next = i + 1;
+                while (next < n && anchor[next] < 0) next++;
+                if (prev >= 0 && next < n) anchor[i] = anchor[prev] + Math.round((anchor[next] - anchor[prev]) * (double) (i - prev) / (next - prev));
+                else if (prev >= 0) anchor[i] = anchor[prev] + 2500L * (i - prev);
+                else anchor[i] = Math.max(400, anchor[next] - 2500L * (next - i));
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            long a = Math.max(350L, Math.min(targetMs - 700L, anchor[i]));
+            if (i > 0 && a < anchor[i - 1]) a = anchor[i - 1];
+            anchor[i] = a;
+        }
+        // 1) 同一帧/相邻 1.8 秒内挤着的多句，均匀摊到下一个锚点之前
+        long[] spread = new long[n];
+        int i = 0;
+        while (i < n) {
+            int j = i;
+            long base = anchor[i];
+            while (j + 1 < n && anchor[j + 1] - base <= 1800L) j++;
+            long next = (j + 1 < n) ? anchor[j + 1] : targetMs;
+            int k = j - i + 1;
+            long span = Math.max(0L, next - base);
+            for (int m = 0; m < k; m++) spread[i + m] = base + Math.round(span * m / (double) k);
+            i = j + 1;
+        }
+        // 2) 估算每句自然朗读时长
+        long[] est = new long[n];
+        long totalEst = 0;
+        for (int k = 0; k < n; k++) {
+            long e = Math.round(texts.get(k).length() * 1000.0 / cps);
+            if (e < 1300) e = 1300;
+            if (e > 9000) e = 9000;
+            est[k] = e;
+            totalEst += e;
+        }
+        long cursor = Math.min(spread[0], 900L);
+        if (cursor < 350L) cursor = 350L;
+        long limitEnd = targetMs - 350L;
+        long avail = Math.max(1000L, limitEnd - cursor);
+        long gap = crossStyle ? 280L : 180L;
+        double scale = 1.0;
+        if (totalEst + (n - 1) * gap > avail) {
+            gap = 100L;
+            long budget = avail - (n - 1) * gap;
+            scale = budget / (double) Math.max(1, totalEst);
+            if (scale > 1.0) scale = 1.0;
+            if (scale < 0.68) scale = 0.68;
+        }
+        long[] plan = new long[n];
+        for (int k = 0; k < n; k++) plan[k] = Math.max(900L, Math.round(est[k] * scale));
+        long[] s = new long[n];
+        s[0] = cursor;
+        for (int k = 1; k < n; k++) {
+            long earliest = s[k - 1] + plan[k - 1] + gap;
+            s[k] = Math.max(spread[k], earliest);
+        }
+        // 3) 超出片尾则从后往前收，保证最后一句也在片尾前说完
+        if (s[n - 1] + est[n - 1] > limitEnd) {
+            s[n - 1] = Math.max(cursor, Math.min(s[n - 1], limitEnd - est[n - 1]));
+            for (int k = n - 2; k >= 0; k--) {
+                s[k] = Math.min(s[k], s[k + 1] - plan[k] - gap);
+            }
+            if (s[0] < cursor || s[0] + est[0] > s[1]) {
+                // 仍然放不下：放弃锚点，从片头起紧凑均匀铺满
+                long g2 = 80L;
+                long budget = avail - (n - 1) * g2;
+                double sc2 = budget / (double) Math.max(1, totalEst);
+                if (sc2 > 1.0) sc2 = 1.0;
+                if (sc2 < 0.64) sc2 = 0.64;
+                for (int k = 0; k < n; k++) plan[k] = Math.max(850L, Math.round(est[k] * sc2));
+                s[0] = cursor;
+                for (int k = 1; k < n; k++) s[k] = s[k - 1] + plan[k - 1] + g2;
+            }
+        }
+        for (int k = 0; k < n; k++) {
+            long st = Math.max(250L, Math.min(targetMs - 400L, s[k]));
+            st = Math.round(st / 10.0) * 10L;
+            if (k > 0 && st < s[k - 1] + 600L) st = Math.round((s[k - 1] + 600L) / 10.0) * 10L;
+            long en = st + est[k];
+            if (k + 1 < n) en = Math.min(en, Math.max(st + 800L, s[k + 1] - 40L));
+            starts.set(k, st);
+            ends.set(k, en);
+            JSONObject so = objs.get(k);
+            try { so.put("startMs", st); so.put("endMs", en); } catch (Exception ignored) {}
+        }
+    }
+
+    /** 统一每句配音的响度（清晰人声），避免在线音色偏小、被原片盖住。 */
+    private static void normalizeSegsLoudness(List<AudioMixer.SegAudio> segs) {
+        if (segs == null) return;
+        for (AudioMixer.SegAudio s : segs) {
+            if (s == null || s.mono == null || s.mono.length < 200) continue;
+            double sum = 0; int cnt = 0; int peak = 0;
+            for (short v : s.mono) {
+                int a = Math.abs(v);
+                if (a > 260) { sum += (double) v * v; cnt++; }
+                if (a > peak) peak = a;
+            }
+            if (cnt < 100 || peak <= 0) continue;
+            double rms = Math.sqrt(sum / cnt) / 32768.0;
+            double gain = 0.155 / Math.max(0.0001, rms);
+            double maxGain = 0.94 * 32768.0 / peak;
+            if (gain > maxGain) gain = maxGain;
+            if (gain > 2.9) gain = 2.9;
+            if (gain < 0.75) gain = 0.75;
+            if (Math.abs(gain - 1.0) < 0.04) continue;
+            for (int i = 0; i < s.mono.length; i++) {
+                int v = (int) Math.round(s.mono[i] * gain);
+                if (v > 32767) v = 32767;
+                if (v < -32768) v = -32768;
+                s.mono[i] = (short) v;
+            }
+        }
+    }
+
+    /** 去掉 TTS 开头/结尾的多余静音，只保留少量自然气口，让每句解说的起止更贴合画面、不拖尾。 */
+    private static short[] trimSilence(short[] pcm, int sr) {
+        if (pcm == null || pcm.length < 200 || sr <= 0) return pcm;
+        int th = 150;
+        int a = 0, b = pcm.length - 1;
+        while (a < b && Math.abs(pcm[a]) < th) a++;
+        while (b > a && Math.abs(pcm[b]) < th) b--;
+        if (b <= a) return pcm;
+        int lead = (int) (sr * 0.03);
+        int tail = (int) (sr * 0.06);
+        int from = Math.max(0, a - lead);
+        int to = Math.min(pcm.length - 1, b + tail);
+        if (to - from + 1 >= (int) (pcm.length * 0.97)) return pcm;
+        return java.util.Arrays.copyOfRange(pcm, from, to + 1);
+    }
+
+    /** 合成后按实际音频时长校验：如果这一句超过了对应画面窗口，就适度提一点速重合成一次，防止压到下一句/下一个镜头。 */
+    private static float fitSpeedForSlot(long durMs, long slotMs, float sp, float maxSpeed) {
+        if (slotMs <= 0 || durMs <= slotMs) return sp;
+        float need = sp * (float) durMs / (slotMs * 0.96f);
+        float ns = Math.min(maxSpeed, need);
+        return ns > sp * 1.02f ? ns : sp;
+    }
+
+    private List<AudioMixer.SegAudio> synthesizeNeural(final String voice, List<String> texts, List<Long> starts,
+                                                      List<Float> segSpeeds, List<Long> slots, float maxSpeed,
+                                                      float speed, File dir) throws Exception {
         List<AudioMixer.SegAudio> out = new ArrayList<>();
         int total = texts.size();
         for (int i = 0; i < total; i++) {
             checkCancelled();
             final int base = 43 + (int) Math.round(22.0 * i / total);
             emitProgress(2, base, "正在用「" + LocalTts.displayName(voice) + "」合成配音 " + (i + 1) + "/" + total + "…");
+            float sp = (segSpeeds != null && i < segSpeeds.size() && segSpeeds.get(i) != null) ? segSpeeds.get(i) : speed;
+            long slot = (slots != null && i < slots.size() && slots.get(i) != null) ? slots.get(i) : -1L;
             TtsSynthesizer.WavPcm w;
             try {
-                float sp = (segSpeeds != null && i < segSpeeds.size() && segSpeeds.get(i) != null) ? segSpeeds.get(i) : speed;
                 w = LocalTts.synthesize(ctx, voice, texts.get(i), sp, null);
             } catch (Exception e) {
                 if (cancelled) throw new VideoApi.CancelledException();
                 throw e;
             }
             if (w.samples == null || w.samples.length == 0) throw new JobError("本地配音返回空音频");
+            short[] mono = trimSilence(w.samples, w.sampleRate);
+            int pcmSr = w.sampleRate;
+            if (slot > 0 && pcmSr > 0) {
+                long durMs = mono.length * 1000L / pcmSr;
+                float sp2 = fitSpeedForSlot(durMs, slot, sp, maxSpeed);
+                if (sp2 > sp) {
+                    try {
+                        TtsSynthesizer.WavPcm w2 = LocalTts.synthesize(ctx, voice, texts.get(i), sp2, null);
+                        if (w2.samples != null && w2.samples.length > 0) {
+                            pcmSr = w2.sampleRate;
+                            mono = trimSilence(w2.samples, pcmSr);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
             AudioMixer.SegAudio s = new AudioMixer.SegAudio();
-            s.mono = w.samples;
-            s.sampleRate = w.sampleRate;
+            s.mono = mono;
+            s.sampleRate = pcmSr;
             s.text = texts.get(i);
             s.startMs = (starts != null && i < starts.size() && starts.get(i) != null) ? starts.get(i) : -1L;
             out.add(s);
@@ -652,7 +934,48 @@ public final class FilmEngine {
         return out;
     }
 
-    private List<AudioMixer.SegAudio> synthesizeSystem(TtsSynthesizer tts, List<String> texts, List<Long> starts, List<Float> segSpeeds, float speed, File dir) throws Exception {
+    private List<AudioMixer.SegAudio> synthesizeOnline(final String voice, List<String> texts, List<Long> starts,
+                                                       List<Float> segSpeeds, List<Long> slots, float maxSpeed,
+                                                       float speed, File dir) throws Exception {
+        List<AudioMixer.SegAudio> out = new ArrayList<>();
+        int total = texts.size();
+        for (int i = 0; i < total; i++) {
+            checkCancelled();
+            final int base = 43 + (int) Math.round(22.0 * i / total);
+            emitProgress(2, base, "正在联网合成「" + LocalTts.displayName(voice) + "」配音 " + (i + 1) + "/" + total + "…");
+            String text = texts.get(i);
+            float sp = (segSpeeds != null && i < segSpeeds.size() && segSpeeds.get(i) != null) ? segSpeeds.get(i) : speed;
+            long slot = (slots != null && i < slots.size() && slots.get(i) != null) ? slots.get(i) : -1L;
+            TtsSynthesizer.WavPcm w = EdgeTts.synthesize(dir, voice, text, sp);
+            if (w.samples == null || w.samples.length == 0) throw new JobError("在线配音返回空音频");
+            short[] mono = trimSilence(w.samples, w.sampleRate);
+            int pcmSr = w.sampleRate;
+            if (slot > 0 && pcmSr > 0) {
+                long durMs = mono.length * 1000L / pcmSr;
+                float sp2 = fitSpeedForSlot(durMs, slot, sp, maxSpeed);
+                if (sp2 > sp) {
+                    try {
+                        TtsSynthesizer.WavPcm w2 = EdgeTts.synthesize(dir, voice, text, sp2);
+                        if (w2.samples != null && w2.samples.length > 0) {
+                            pcmSr = w2.sampleRate;
+                            mono = trimSilence(w2.samples, pcmSr);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+            AudioMixer.SegAudio s = new AudioMixer.SegAudio();
+            s.mono = mono;
+            s.sampleRate = pcmSr;
+            s.text = text;
+            s.startMs = (starts != null && i < starts.size() && starts.get(i) != null) ? starts.get(i) : -1L;
+            out.add(s);
+        }
+        return out;
+    }
+
+    private List<AudioMixer.SegAudio> synthesizeSystem(TtsSynthesizer tts, List<String> texts, List<Long> starts,
+                                                       List<Float> segSpeeds, List<Long> slots, float maxSpeed,
+                                                       float speed, File dir) throws Exception {
         List<AudioMixer.SegAudio> out = new ArrayList<>();
         int total = texts.size();
         for (int i = 0; i < total; i++) {
@@ -660,11 +983,27 @@ public final class FilmEngine {
             emitProgress(2, 43 + (int) Math.round(22.0 * i / total), "正在合成系统配音 " + (i + 1) + "/" + total + "…");
             String text = texts.get(i);
             float sp = (segSpeeds != null && i < segSpeeds.size() && segSpeeds.get(i) != null) ? segSpeeds.get(i) : speed;
+            long slot = (slots != null && i < slots.size() && slots.get(i) != null) ? slots.get(i) : -1L;
             TtsSynthesizer.WavPcm w = tts.synthesizeLong(text, dir, sp);
             if (w.samples == null || w.samples.length == 0) throw new JobError("系统配音返回空音频");
+            short[] mono = trimSilence(w.samples, w.sampleRate);
+            int pcmSr = w.sampleRate;
+            if (slot > 0 && pcmSr > 0) {
+                long durMs = mono.length * 1000L / pcmSr;
+                float sp2 = fitSpeedForSlot(durMs, slot, sp, maxSpeed);
+                if (sp2 > sp) {
+                    try {
+                        TtsSynthesizer.WavPcm w2 = tts.synthesizeLong(text, dir, sp2);
+                        if (w2.samples != null && w2.samples.length > 0) {
+                            pcmSr = w2.sampleRate;
+                            mono = trimSilence(w2.samples, pcmSr);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
             AudioMixer.SegAudio s = new AudioMixer.SegAudio();
-            s.mono = w.samples;
-            s.sampleRate = w.sampleRate;
+            s.mono = mono;
+            s.sampleRate = pcmSr;
             s.text = text;
             s.startMs = (starts != null && i < starts.size() && starts.get(i) != null) ? starts.get(i) : -1L;
             out.add(s);
@@ -681,7 +1020,7 @@ public final class FilmEngine {
             if (ae.httpStatus == 401) return "AI 精准解说失败：API Key 无效或已过期（401），请到「设置」检查";
             if (ae.httpStatus == 403) return "AI 精准解说失败：没有权限或额度不足（403）：" + shorten(ae.getMessage(), 60);
             if (ae.httpStatus == 404) return "AI 精准解说失败：接口不存在（404），请检查 Base URL 和模型名称";
-            if (ae.httpStatus == 429) return "AI 精准解说失败：请求太频繁或额度不足（429），请稍后再试";
+            if (ae.httpStatus == 429) return "AI 精准解说失败：请求太频繁或额度不足（429）：" + shorten(ae.getMessage(), 50) + "。请等 1 分钟左右再试，或在「设置」换用 glm-4.6v-flash";
             return "AI 精准解说失败：" + shorten(ae.getMessage(), 80);
         }
         String m = t.getMessage();

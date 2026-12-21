@@ -53,7 +53,7 @@ cp "$CHAO_DIR/zh_CN-chaowen-medium.onnx" "$CHAO_DIR/lexicon.txt" "$CHAO_DIR/toke
 [ -f "$CHAO_DIR/zh_CN-chaowen-medium.onnx.json" ] && cp "$CHAO_DIR/zh_CN-chaowen-medium.onnx.json" assets/tts/chaowen/ || true
 [ -f "$CHAO_DIR/MODEL_CARD" ] && cp "$CHAO_DIR/MODEL_CARD" assets/tts/chaowen/MODEL_CARD.txt || true
 
-echo "==> 3.1/4 准备甜美女声（Piper 小雅 中文 int8）与元气少女（vits-zh-hf-keqing）"
+echo "==> 3.1/4 准备甜美女声（Piper 小雅 中文 int8）与故事男声（vits-zh-hf-fanchen-wnj）"
 XY_DIR="$WORK/vits-piper-zh_CN-xiao_ya-medium-int8"
 if [ ! -f "$XY_DIR/zh_CN-xiao_ya-medium.onnx" ]; then
   [ -f "$WORK/vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2" ] || curl -L --retry 3 -sS -o "$WORK/vits-piper-zh_CN-xiao_ya-medium-int8.tar.bz2" \
@@ -64,15 +64,15 @@ mkdir -p assets/tts/xiaoya
 cp "$XY_DIR/zh_CN-xiao_ya-medium.onnx" "$XY_DIR/lexicon.txt" "$XY_DIR/tokens.txt" \
    "$XY_DIR/date.fst" "$XY_DIR/number.fst" "$XY_DIR/phone.fst" assets/tts/xiaoya/
 
-KQ_DIR="$WORK/vits-zh-hf-keqing"
-if [ ! -f "$KQ_DIR/keqing.onnx" ]; then
-  [ -f "$WORK/vits-zh-hf-keqing.tar.bz2" ] || curl -L --retry 3 -sS -o "$WORK/vits-zh-hf-keqing.tar.bz2" \
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-keqing.tar.bz2"
-  tar xjf "$WORK/vits-zh-hf-keqing.tar.bz2" -C "$WORK"
+KQ_DIR="$WORK/vits-zh-hf-fanchen-wnj"
+if [ ! -f "$KQ_DIR/vits-zh-hf-fanchen-wnj.onnx" ]; then
+  [ -f "$WORK/vits-zh-hf-fanchen-wnj.tar.bz2" ] || curl -L --retry 3 -sS -o "$WORK/vits-zh-hf-fanchen-wnj.tar.bz2" \
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-zh-hf-fanchen-wnj.tar.bz2"
+  tar xjf "$WORK/vits-zh-hf-fanchen-wnj.tar.bz2" -C "$WORK"
 fi
-mkdir -p assets/tts/keqing
-cp "$KQ_DIR/keqing.onnx" "$KQ_DIR/lexicon.txt" "$KQ_DIR/tokens.txt" \
-   "$KQ_DIR/date.fst" "$KQ_DIR/number.fst" "$KQ_DIR/phone.fst" "$KQ_DIR/new_heteronym.fst" assets/tts/keqing/
+mkdir -p assets/tts/narrator
+cp "$KQ_DIR/vits-zh-hf-fanchen-wnj.onnx" "$KQ_DIR/lexicon.txt" "$KQ_DIR/tokens.txt" \
+   "$KQ_DIR/date.fst" "$KQ_DIR/number.fst" "$KQ_DIR/phone.fst" "$KQ_DIR/new_heteronym.fst" assets/tts/narrator/
 
 echo "==> 4/4 准备离线语音识别模型（SenseVoice-Small 中英日韩粤 int8，2024-07-17）"
 SV_DIR="$WORK/sensevoice-2024-07-17"

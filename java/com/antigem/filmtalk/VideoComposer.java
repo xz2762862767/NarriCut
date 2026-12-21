@@ -302,17 +302,25 @@ public final class VideoComposer {
             titleCanvas = new Canvas(titleBmp);
             maxSubW = (int) (W * (vertical ? 0.86f : 0.84f));
             float subSize = (vertical ? 62f : 50f) * u;
+            // 解说字幕：白纸墨字。自设计「NarriCut MoYun 墨韵体」优先映射系统衬线中文字体（宋体/思源宋体），没有时回退 serif
+            Typeface moYun;
+            try {
+                moYun = Typeface.create("serif", Typeface.BOLD);
+            } catch (Throwable t) {
+                moYun = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+            }
             subFill = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-            subFill.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            subFill.setTypeface(moYun);
             subFill.setTextSize(subSize);
-            subFill.setColor(0xFFFFFFFF);
+            subFill.setColor(0xFF171614);
             subFill.setTextAlign(Paint.Align.CENTER);
-            subFill.setShadowLayer(6f * u, 0f, 3f * u, 0xB3000000);
+            try { subFill.setLetterSpacing(0.02f); } catch (Throwable ignored) {}
+            subFill.setShadowLayer(1.5f * u, 0f, 1f * u, 0x33FFFFFF);
             subStroke = new TextPaint(subFill);
             subStroke.setStyle(Paint.Style.STROKE);
-            subStroke.setStrokeWidth(9f * u);
+            subStroke.setStrokeWidth(7f * u);
             subStroke.setStrokeJoin(Paint.Join.ROUND);
-            subStroke.setColor(0xFF07070A);
+            subStroke.setColor(0xCCFFFFFF);
             subStroke.clearShadowLayer();
             int[] t = new int[2];
             GLES20.glGenTextures(1, t, 0);
@@ -385,18 +393,33 @@ public final class VideoComposer {
                     Paint.FontMetrics fm = subFill.getFontMetrics();
                     float bottomY = H * (vertical ? 0.825f : 0.90f);
                     float baseline = bottomY - fm.descent;
-                    float padH = 32f * u, padV = 14f * u;
+                    float padH = 38f * u, padV = 18f * u;
                     float boxW = Math.min(W - 36f * u, textW + padH * 2f);
                     float boxLeft = (W - boxW) / 2f;
-                    float boxTop = baseline + fm.ascent - padV;
+                    float boxTop = baseline + fm.ascent - padV - 6f * u;
                     float boxBottom = baseline + fm.descent + padV;
+                    RectF plateRect = new RectF(boxLeft, boxTop, boxLeft + boxW, boxBottom);
+                    float radius = 22f * u;
+                    // 纸感投影
+                    Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    shadow.setColor(0x55000000);
+                    shadow.setShadowLayer(12f * u, 0f, 4f * u, 0x66000000);
+                    overlayCanvas.drawRoundRect(plateRect, radius, radius, shadow);
+                    // 暖白纸底
                     Paint plate = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    plate.setColor(0xA8000000);
-                    overlayCanvas.drawRoundRect(new RectF(boxLeft, boxTop, boxLeft + boxW, boxBottom), 24f * u, 24f * u, plate);
+                    plate.setColor(0xF4FFFCF4);
+                    overlayCanvas.drawRoundRect(plateRect, radius, radius, plate);
+                    // 米金描边
+                    Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    border.setStyle(Paint.Style.STROKE);
+                    border.setStrokeWidth(2f * u);
+                    border.setColor(0xFFE2D0A8);
+                    overlayCanvas.drawRoundRect(plateRect, radius, radius, border);
+                    // 顶部细金线
                     Paint accent = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    accent.setColor(0xCCFFB648);
-                    overlayCanvas.drawRoundRect(new RectF(centerX - 26f * u, boxTop - 3f * u, centerX + 26f * u, boxTop + 1f * u), 2f * u, 2f * u, accent);
-                    overlayCanvas.drawText(line, centerX, baseline, subStroke);
+                    accent.setColor(0xFFFFB648);
+                    overlayCanvas.drawRoundRect(new RectF(centerX - 30f * u, boxTop + 1.5f * u, centerX + 30f * u, boxTop + 4f * u), 2f * u, 2f * u, accent);
+                    // 黑色墨字（不再用黑描边，保持纸面干净）
                     overlayCanvas.drawText(line, centerX, baseline, subFill);
                 }
             }

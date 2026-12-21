@@ -10,7 +10,7 @@ public final class Settings {
     private static final String PREF = "filmtalk_prefs_v2";
 
     public String voice = LocalTts.VOICE_MELO;
-    public String style = ScriptEngine.STYLE_SUSPENSE;
+    public String style = ScriptEngine.STYLE_STORY;
     public String layout = "vertical";
     public float speed = 1.0f;
     public boolean duck = true;
@@ -39,17 +39,18 @@ public final class Settings {
     }
 
     private static String normStyle(String s) {
-        if (ScriptEngine.STYLE_FUNNY.equals(s) || ScriptEngine.STYLE_HYPE.equals(s)
+        if (ScriptEngine.STYLE_STORY.equals(s) || ScriptEngine.STYLE_FUNNY.equals(s) || ScriptEngine.STYLE_HYPE.equals(s)
                 || ScriptEngine.STYLE_WARM.equals(s) || ScriptEngine.STYLE_SCIENCE.equals(s)
-                || ScriptEngine.STYLE_SWEET.equals(s) || ScriptEngine.STYLE_LIST.equals(s)) return s;
-        return ScriptEngine.STYLE_SUSPENSE;
+                || ScriptEngine.STYLE_SWEET.equals(s) || ScriptEngine.STYLE_LIST.equals(s)
+                || ScriptEngine.STYLE_SUSPENSE.equals(s)) return s;
+        return ScriptEngine.STYLE_STORY;
     }
 
     public static Settings load(Context ctx) {
         SharedPreferences sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         Settings s = new Settings();
         s.voice = LocalTts.normalizeVoice(sp.getString("voice", LocalTts.VOICE_MELO));
-        s.style = normStyle(sp.getString("style", ScriptEngine.STYLE_SUSPENSE));
+        s.style = normStyle(sp.getString("style", ScriptEngine.STYLE_STORY));
         s.layout = "landscape".equals(sp.getString("layout", "vertical")) ? "landscape" : "vertical";
         float spd = sp.getFloat("speed", 1.0f);
         if (spd < 0.75f) spd = 0.8f;

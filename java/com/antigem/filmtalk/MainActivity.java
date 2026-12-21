@@ -477,10 +477,11 @@ public class MainActivity extends Activity {
                 o.put("settings", Settings.load(MainActivity.this).toJson());
                 o.put("history", HistoryStore.loadJson(MainActivity.this));
                 o.put("engine", FilmEngine.get(MainActivity.this).getState());
-                o.put("version", "3.0.0");
+                o.put("version", "4.0.0");
                 o.put("sdk", Build.VERSION.SDK_INT);
                 JSONArray voices = new JSONArray();
-                String[] ids = new String[]{LocalTts.VOICE_MELO, LocalTts.VOICE_XIAOYA, LocalTts.VOICE_KEQING, LocalTts.VOICE_CHAOWEN, LocalTts.VOICE_SYSTEM};
+                String[] ids = new String[]{LocalTts.VOICE_MELO, LocalTts.VOICE_XIAOYA, LocalTts.VOICE_NARRATOR, LocalTts.VOICE_CHAOWEN,
+                        LocalTts.VOICE_YUNJIAN, LocalTts.VOICE_YUNXI, LocalTts.VOICE_YUNXIA, LocalTts.VOICE_YUNYANG, LocalTts.VOICE_SYSTEM};
                 for (String id : ids) {
                     JSONObject v = new JSONObject();
                     v.put("id", id);
@@ -488,6 +489,7 @@ public class MainActivity extends Activity {
                     v.put("desc", LocalTts.voiceDesc(id));
                     v.put("tag", LocalTts.voiceTag(id));
                     v.put("neural", LocalTts.isNeural(id));
+                    v.put("online", LocalTts.isOnline(id));
                     voices.put(v);
                 }
                 o.put("voices", voices);
@@ -543,6 +545,8 @@ public class MainActivity extends Activity {
                         TtsSynthesizer.WavPcm w;
                         if (LocalTts.isNeural(voice)) {
                             w = LocalTts.synthesize(MainActivity.this, voice, PREVIEW_TEXT, 1.0f, null);
+                        } else if (LocalTts.isOnline(voice)) {
+                            w = EdgeTts.synthesize(getCacheDir(), voice, PREVIEW_TEXT, 1.0f);
                         } else {
                             TtsSynthesizer tts = new TtsSynthesizer(MainActivity.this);
                             try { w = tts.synthesizeLong(PREVIEW_TEXT, getCacheDir(), 1.05f); }

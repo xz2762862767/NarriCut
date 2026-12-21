@@ -1,8 +1,13 @@
 (function () {
-  var settings = { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash' };
+  var settings = { voice: 'melo', style: 'story', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash' };
   var voices = [
     { id: 'melo', name: '标准女声', desc: '自然清亮 · 短视频解说范', tag: '推荐', neural: true },
+    { id: 'narrator', name: '故事男声', desc: '低沉磁性 · 抖音影视解说范', tag: '新', neural: true },
     { id: 'chaowen', name: '沉稳男声', desc: '磁性低沉 · 电影旁白感', tag: '男声', neural: true },
+    { id: 'yunjian', name: '云健', desc: '热血解说 · 体育/高燃感（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunxi', name: '云希', desc: '阳光少年 · 轻快吐槽感（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunxia', name: '云夏', desc: '少年感 · 活泼机灵（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunyang', name: '云扬', desc: '播音腔 · 沉稳叙事（在线）', tag: '在线', neural: false, online: true },
     { id: 'system', name: '系统语音', desc: '手机自带引擎 · 备用', tag: '备用', neural: false }
   ];
   var scriptText = '先听原声：注意看这个男人叫小帅。悬念一下就起来了。\n原声里说：他手里拿着一张泛黄的照片。细节直接拉满。\n对面的男人却笑了，气氛瞬间就不对劲了。\n注意这句台词：下一秒对方掏出了同一张照片。越看越不对劲。\n高能处的原声：背面写着一行字。信息量有点大。\n可就在下一秒，故事突然拐了个弯。好戏还在后头。\n记住最后这句：小帅整个人都愣住了。千万别走神。\n看到最后才明白，真正的后劲，才刚刚开始。';
@@ -34,7 +39,7 @@
 
   window.Native = {
     getBootstrap: function () {
-      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '3.0.0', sdk: 34 });
+      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '4.0.0', sdk: 34 });
     },
     saveSettings: function (json) {
       settings = JSON.parse(json);

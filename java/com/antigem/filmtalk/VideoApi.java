@@ -128,8 +128,39 @@ public final class VideoApi {
         }
     }
 
-    /** 调用 {baseUrl}/chat/completions，返回模型回复文本。 */
+    /** 调用 {baseUrl}/chat/completions，返回模型回复文本；遇到 429 频率限制/503 繁忙自动退避重试。 */
     public static String chat(Settings s, JSONObject body, CancelCheck cancel) throws Exception {
+        long[] waits = {5000L, 12000L, 25000L};
+        ApiException last = null;
+        for (int attempt = 0; attempt <= waits.length; attempt++) {
+            try {
+                return chatOnce(s, body, cancel);
+            } catch (ApiException ae) {
+                String em = ae.getMessage() == null ? "" : ae.getMessage();
+                boolean quota = em.contains("余额") || em.contains("额度") || em.contains("quota")
+                        || em.toLowerCase().contains("insufficient") || em.contains("欠费") || em.contains("1113");
+                if ((ae.httpStatus == 429 || ae.httpStatus == 503) && !quota && attempt < waits.length) {
+                    last = ae;
+                    if (cancel != null && cancel.isCancelled()) throw new CancelledException();
+                    sleepCancelable(waits[attempt], cancel);
+                    continue;
+                }
+                throw ae;
+            }
+        }
+        throw last == null ? new ApiException("AI 请求失败") : last;
+    }
+
+    private static void sleepCancelable(long ms, CancelCheck cancel) throws CancelledException {
+        long end = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < end) {
+            if (cancel != null && cancel.isCancelled()) throw new CancelledException();
+            try { Thread.sleep(Math.min(250L, Math.max(1L, end - System.currentTimeMillis()))); }
+            catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
+        }
+    }
+
+    private static String chatOnce(Settings s, JSONObject body, CancelCheck cancel) throws Exception {
         if (s == null || s.aiApiKey == null || s.aiApiKey.trim().isEmpty()) throw new ApiException("还没有填写 AI 精准解说的 API Key");
         String base = s.aiBaseUrl == null ? "" : s.aiBaseUrl.trim();
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
@@ -178,12 +209,12 @@ public final class VideoApi {
             if (choices == null || choices.length() == 0) throw new ApiException("模型没有返回内容");
             JSONObject ch0 = choices.optJSONObject(0);
             JSONObject msg = ch0 == null ? null : ch0.optJSONObject("message");
+            // 只读取最终回答 content；绝不要把 reasoning_content（思考过程/计划）当成解说文案
             String content = extractMessageText(msg);
-            if (content.trim().isEmpty() && msg != null) content = msg.optString("reasoning_content", "");
             if (content.trim().isEmpty() && ch0 != null) content = ch0.optString("text", "");
             if (content == null || content.trim().isEmpty()) {
                 String fr = ch0 == null ? "" : ch0.optString("finish_reason", "");
-                throw new ApiException("模型返回内容为空（" + (s.aiModel == null ? "当前模型" : s.aiModel) + " 可能不是视觉模型或不算对话模型" + (fr.isEmpty() ? "" : "，finish_reason=" + fr) + "；请改用 glm-4.6v-flash 视觉模型）");
+                throw new ApiException("模型返回内容为空（" + (s.aiModel == null ? "当前模型" : s.aiModel) + " 可能是思考型模型只返回了思考过程或不是视觉模型" + (fr.isEmpty() ? "" : "，finish_reason=" + fr) + "；请改用 glm-4.6v-flash 视觉模型）");
             }
             return content;
         } catch (ApiException e) {

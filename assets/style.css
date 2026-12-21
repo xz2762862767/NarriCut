@@ -418,9 +418,13 @@ img { display: block; }
 }
 .voice-avatar.melo { background: linear-gradient(135deg, #FFD7B0, #FF9E7A); }
 .voice-avatar.xiaoya { background: linear-gradient(135deg, #FFD1DC, #FF8FAE); }
-.voice-avatar.keqing { background: linear-gradient(135deg, #D9C7FF, #A47CFF); }
+.voice-avatar.narrator { background: linear-gradient(135deg, #FFE0A3, #FF9D4D); }
 .voice-avatar.chaowen { background: linear-gradient(135deg, #B7D4FF, #7B9BFF); }
 .voice-avatar.system { background: linear-gradient(135deg, #D8D6E2, #9D9AAE); }
+.voice-avatar.yunjian { background: linear-gradient(135deg, #FFCD8F, #E8703A); }
+.voice-avatar.yunxi { background: linear-gradient(135deg, #9FE3D0, #2FA58B); }
+.voice-avatar.yunxia { background: linear-gradient(135deg, #B8D8FF, #5C8EE6); }
+.voice-avatar.yunyang { background: linear-gradient(135deg, #D9C7FF, #7E62C9); }
 .voice-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .voice-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .voice-name-row b { font-size: 13.5px; font-weight: 780; }
@@ -684,3 +688,88 @@ img { display: block; }
   .voice-desc { font-size: 10px; }
   .hero-title-row h2 { font-size: 16px; }
 }
+
+/* ============================================================
+   解说文案「白纸墨字」阅读样式
+   自设计字体家族 NarriCut MoYun（墨韵体）：优先调用系统里的思源宋体 / 宋体类衬线中文字体，
+   在西文和缺字环境下自动回退到 serif，形成书卷气的解说稿阅读感。
+   ============================================================ */
+@font-face {
+  font-family: "NarriCut MoYun";
+  src: local("Noto Serif CJK SC"), local("Noto Serif SC"), local("Source Han Serif SC"),
+       local("Source Han Serif CN"), local("Songti SC"), local("STSong"), local("SimSun");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+.script-box {
+  background: linear-gradient(180deg, #FFFEFB 0%, #FBF6EA 100%);
+  border: 1px solid #E6D9BF;
+  border-radius: 18px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
+  color: #1B1A18;
+  overflow: hidden;
+}
+.script-box summary {
+  background: linear-gradient(180deg, #FBF3E2 0%, #F3E7CF 100%);
+  color: #221A0D;
+  font-family: "NarriCut MoYun", "Noto Serif SC", "Songti SC", "STSong", serif;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(160, 120, 50, 0.18);
+}
+.script-box summary::after { color: #8C6A2E; font-weight: 700; }
+.script-box .script-label {
+  color: #9A5B13;
+  font-family: "NarriCut MoYun", "Noto Serif SC", "Songti SC", serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  padding: 11px 15px 4px;
+}
+.script-box .script-label::before { content: "❖ "; color: #C68A2A; font-size: 10px; }
+.script-box .script-text {
+  padding: 2px 15px 14px;
+  color: #171614;
+  font-family: "NarriCut MoYun", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 2.0;
+  letter-spacing: 0.45px;
+  text-align: justify;
+  white-space: pre-wrap;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.script-box .source-text {
+  margin: 2px 12px 13px;
+  padding: 10px 11px;
+  color: #3A342A;
+  background: #F5EEDF;
+  border: 1px dashed #D6C4A2;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.9;
+}
+/* 作品详情弹层里的解说文案也统一成白底黑字 */
+.sheet-script {
+  background: linear-gradient(180deg, #FFFEFB 0%, #FBF6EA 100%);
+  border: 1px solid #E6D9BF;
+  color: #171614;
+  font-family: "NarriCut MoYun", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", serif;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.95;
+  letter-spacing: 0.4px;
+  padding: 13px 14px;
+  text-align: justify;
+}
+.sheet-sub-label {
+  color: #9A5B13;
+  font-family: "NarriCut MoYun", "Noto Serif SC", "Songti SC", serif;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+}
+.sheet-script.source { background: #F5EEDF; border: 1px dashed #D6C4A2; color: #3A342A; font-size: 13px; }

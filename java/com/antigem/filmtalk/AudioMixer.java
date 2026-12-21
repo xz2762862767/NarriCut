@@ -346,7 +346,7 @@ public final class AudioMixer {
         Narration n = new Narration();
         if (segs == null) segs = new ArrayList<>();
         int leadFrames = SR * 80 / 1000;
-        int gapFrames = SR * 50 / 1000;
+        int gapFrames = SR * 120 / 1000;
         int tailFrames = SR * 380 / 1000;
         int maxChars = vertical ? 13 : 20;
         int count = segs.size();
@@ -452,7 +452,7 @@ public final class AudioMixer {
                 prev = on;
             }
         }
-        float duckState = 0.92f;
+        float duckState = 0.82f;
         float attack = 1f - (float) Math.exp(-1.0 / (0.016 * SR));
         float release = 1f - (float) Math.exp(-1.0 / (0.160 * SR));
         for (int i = 0; i < frames; i++) {
@@ -470,7 +470,7 @@ public final class AudioMixer {
             if (orig != null && i < orig.length / 2) {
                 float env;
                 if (active != null) {
-                    float target = active[i] ? duck : 0.92f;
+                    float target = active[i] ? duck : 0.82f;
                     if (target < duckState) duckState += (target - duckState) * attack;
                     else duckState += (target - duckState) * release;
                     env = duckState * (float) origFadeInFactor(i, origFadeIn, origFrames, origFadeOut);

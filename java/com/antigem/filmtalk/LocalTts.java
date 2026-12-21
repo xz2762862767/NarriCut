@@ -36,7 +36,11 @@ public final class LocalTts {
     public static final String VOICE_MELO = "melo";
     public static final String VOICE_CHAOWEN = "chaowen";
     public static final String VOICE_XIAOYA = "xiaoya";
-    public static final String VOICE_KEQING = "keqing";
+    public static final String VOICE_NARRATOR = "narrator";
+    public static final String VOICE_YUNJIAN = "yunjian";
+    public static final String VOICE_YUNXI = "yunxi";
+    public static final String VOICE_YUNXIA = "yunxia";
+    public static final String VOICE_YUNYANG = "yunyang";
     public static final String VOICE_SYSTEM = "system";
     private static final String READY_MARK = ".ready_v3";
 
@@ -50,42 +54,58 @@ public final class LocalTts {
 
     public static String displayName(String voice) {
         if (VOICE_XIAOYA.equals(voice)) return "甜美女声";
-        if (VOICE_KEQING.equals(voice)) return "元气少女";
+        if (VOICE_NARRATOR.equals(voice)) return "故事男声";
         if (VOICE_CHAOWEN.equals(voice)) return "沉稳男声";
+        if (VOICE_YUNJIAN.equals(voice)) return "云健";
+        if (VOICE_YUNXI.equals(voice)) return "云希";
+        if (VOICE_YUNXIA.equals(voice)) return "云夏";
+        if (VOICE_YUNYANG.equals(voice)) return "云扬";
         if (VOICE_SYSTEM.equals(voice)) return "系统语音";
         return "标准女声";
     }
 
     public static String voiceDesc(String voice) {
         if (VOICE_XIAOYA.equals(voice)) return "清甜自然 · 日常短视频解说";
-        if (VOICE_KEQING.equals(voice)) return "灵动少女 · 甜宠 / 二次元片段";
+        if (VOICE_NARRATOR.equals(voice)) return "低沉磁性 · 抖音影视解说范";
         if (VOICE_CHAOWEN.equals(voice)) return "磁性低沉 · 电影旁白感";
+        if (VOICE_YUNJIAN.equals(voice)) return "热血解说 · 体育/高燃感（在线）";
+        if (VOICE_YUNXI.equals(voice)) return "阳光少年 · 轻快吐槽感（在线）";
+        if (VOICE_YUNXIA.equals(voice)) return "少年感 · 活泼机灵（在线）";
+        if (VOICE_YUNYANG.equals(voice)) return "播音腔 · 沉稳叙事（在线）";
         if (VOICE_SYSTEM.equals(voice)) return "手机自带引擎 · 备用";
         return "自然清亮 · 短视频解说范";
     }
 
     public static String voiceTag(String voice) {
         if (VOICE_XIAOYA.equals(voice)) return "甜美";
-        if (VOICE_KEQING.equals(voice)) return "少女";
+        if (VOICE_NARRATOR.equals(voice)) return "新";
         if (VOICE_CHAOWEN.equals(voice)) return "男声";
+        if (isOnline(voice)) return "在线";
         if (VOICE_SYSTEM.equals(voice)) return "备用";
         return "推荐";
     }
 
     public static String engineName(String voice) {
-        if (VOICE_CHAOWEN.equals(voice)) return "本地神经网络 · 男声";
+        if (isOnline(voice)) return "微软在线神经语音 · 男声";
+        if (VOICE_CHAOWEN.equals(voice) || VOICE_NARRATOR.equals(voice)) return "本地神经网络 · 男声";
         if (VOICE_SYSTEM.equals(voice)) return "系统语音引擎";
         return "本地神经网络 · 女声";
     }
 
     public static boolean isNeural(String voice) {
         return VOICE_MELO.equals(voice) || VOICE_CHAOWEN.equals(voice)
-                || VOICE_XIAOYA.equals(voice) || VOICE_KEQING.equals(voice);
+                || VOICE_XIAOYA.equals(voice) || VOICE_NARRATOR.equals(voice);
+    }
+
+    /** 微软在线神经语音（云健/云希/云夏/云扬），需要联网，不内置模型。 */
+    public static boolean isOnline(String voice) {
+        return VOICE_YUNJIAN.equals(voice) || VOICE_YUNXI.equals(voice)
+                || VOICE_YUNXIA.equals(voice) || VOICE_YUNYANG.equals(voice);
     }
 
     public static String normalizeVoice(String v) {
         if (VOICE_CHAOWEN.equals(v) || VOICE_SYSTEM.equals(v) || VOICE_MELO.equals(v)
-                || VOICE_XIAOYA.equals(v) || VOICE_KEQING.equals(v)) return v;
+                || VOICE_XIAOYA.equals(v) || VOICE_NARRATOR.equals(v) || isOnline(v)) return v;
         return VOICE_MELO;
     }
 
@@ -164,7 +184,7 @@ public final class LocalTts {
             String modelName;
             if (VOICE_MELO.equals(voice)) modelName = "model.int8.onnx";
             else if (VOICE_XIAOYA.equals(voice)) modelName = "zh_CN-xiao_ya-medium.onnx";
-            else if (VOICE_KEQING.equals(voice)) modelName = "keqing.onnx";
+            else if (VOICE_NARRATOR.equals(voice)) modelName = "vits-zh-hf-fanchen-wnj.onnx";
             else modelName = "zh_CN-chaowen-medium.onnx";
             String model = new File(dir, modelName).getAbsolutePath();
             String lexicon = new File(dir, "lexicon.txt").getAbsolutePath();

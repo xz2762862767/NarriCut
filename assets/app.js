@@ -7,6 +7,7 @@
   // ------------------------------------------------------------ 常量
 
   var STYLES = {
+    story: { name: '剧情解说', emoji: '📖', desc: '设问开场 · 因果讲透' },
     suspense: { name: '爆款悬疑', emoji: '🔥', desc: '钩子开场 · 高能反转' },
     hype: { name: '热血燃向', emoji: '⚡', desc: '节奏拉满 · 高燃爽点' },
     warm: { name: '走心温情', emoji: '🌙', desc: '细腻共情 · 金句收尾' },
@@ -15,18 +16,22 @@
     sweet: { name: '甜宠嗑糖', emoji: '😍', desc: '高甜互动 · 心动拉满' },
     hotlist: { name: '名场面盘点', emoji: '🎬', desc: '高能合集 · 值得收藏' }
   };
-  var STYLE_ORDER = ['suspense', 'hype', 'warm', 'funny', 'science', 'sweet', 'hotlist'];
+  var STYLE_ORDER = ['story', 'suspense', 'hype', 'warm', 'funny', 'science', 'sweet', 'hotlist'];
   var DEFAULT_VOICES = [
     { id: 'melo', name: '标准女声', desc: '自然清亮 · 短视频解说范', tag: '推荐', neural: true },
     { id: 'xiaoya', name: '甜美女声', desc: '清甜自然 · 日常短视频解说', tag: '甜美', neural: true },
-    { id: 'keqing', name: '元气少女', desc: '灵动少女 · 甜宠 / 二次元片段', tag: '少女', neural: true },
+    { id: 'narrator', name: '故事男声', desc: '低沉磁性 · 抖音影视解说范', tag: '新', neural: true },
     { id: 'chaowen', name: '沉稳男声', desc: '磁性低沉 · 电影旁白感', tag: '男声', neural: true },
+    { id: 'yunjian', name: '云健', desc: '热血解说 · 体育/高燃感（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunxi', name: '云希', desc: '阳光少年 · 轻快吐槽感（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunxia', name: '云夏', desc: '少年感 · 活泼机灵（在线）', tag: '在线', neural: false, online: true },
+    { id: 'yunyang', name: '云扬', desc: '播音腔 · 沉稳叙事（在线）', tag: '在线', neural: false, online: true },
     { id: 'system', name: '系统语音', desc: '手机自带引擎 · 备用', tag: '备用', neural: false }
   ];
   var STAGE_NAMES = ['本地画面分析', '生成解说文案', '合成神经网络配音', '渲染字幕画面', '封装最终成片'];
 
   var state = {
-    settings: { voice: 'melo', style: 'suspense', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
+    settings: { voice: 'melo', style: 'story', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
     voices: DEFAULT_VOICES.slice(),
     history: [],
     clip: null,
@@ -117,7 +122,7 @@
     s = s || {};
     return {
       voice: normVoice(s.voice || 'melo'),
-      style: STYLES[s.style] ? s.style : 'suspense',
+      style: STYLES[s.style] ? s.style : 'story',
       layout: s.layout === 'landscape' ? 'landscape' : 'vertical',
       speed: Number(s.speed) > 0 ? Number(s.speed) : 1,
       duck: s.duck !== false,
@@ -340,7 +345,7 @@
       var playing = mine && p.state === 'playing';
       var loading = mine && p.state === 'loading';
       html += '<div class="voice-card' + (active ? ' active' : '') + '" role="button" tabindex="0" data-voice="' + esc(v.id) + '">' +
-        '<div class="voice-avatar ' + esc(v.id) + '">' + (v.id === 'chaowen' ? '男' : v.id === 'system' ? '系' : '女') + '</div>' +
+        '<div class="voice-avatar ' + esc(v.id) + '">' + ((v.id === 'chaowen' || v.id === 'narrator' || v.online) ? '男' : v.id === 'system' ? '系' : '女') + '</div>' +
         '<div class="voice-main">' +
           '<div class="voice-name-row"><b>' + esc(v.name) + '</b><span class="voice-tag">' + esc(v.tag || '') + '</span></div>' +
           '<div class="voice-desc">' + esc(v.desc || '') + '</div>' +
@@ -360,6 +365,8 @@
       text = '正在准备「' + v.name + '」试听，首次约需 1~3 秒…';
     } else if (p.voice === v.id && p.state === 'playing') {
       text = '正在播放「' + v.name + '」试听…';
+    } else if (v.online) {
+      text = v.name + '：' + v.desc + '（微软在线神经语音，需要联网，首次约 1~3 秒）';
     } else if (v.neural) {
       text = v.name + '：' + v.desc + '（内置离线神经网络，首次使用约 1~2 秒）';
     } else {
@@ -689,6 +696,7 @@
     $('spText').textContent = text;
     var badges = [];
     if (ev.aiGenerated) badges.push('AI 视觉模型已看懂画面并撰写');
+    if (ev.aiFallback) badges.push('AI 接口暂不可用 · 已自动改用本地智能解说');
     if (ev.timed) {
       badges.push('原声台词直接成稿 ' + ((ev.segments && ev.segments.length) || ev.sourceUsed || 0) + ' 句');
       badges.push('不添加串词 · 按原时间轴同步');
@@ -1050,7 +1058,7 @@
       layout: cur().layout,
       speed: cur().speed,
       voice: cur().voice,
-      duckPct: cur().duck ? 28 : 0,
+      duckPct: cur().duck ? 20 : 0,
       captionMode: cur().captionMode,
       crossStyle: cur().crossStyle,
       aiMode: !!cur().aiMode,
