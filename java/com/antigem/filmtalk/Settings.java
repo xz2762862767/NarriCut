@@ -11,7 +11,7 @@ public final class Settings {
 
     public String voice = LocalTts.VOICE_MELO;
     public String style = ScriptEngine.STYLE_STORY;
-    public String layout = "vertical";
+    public String layout = "source";
     public float speed = 1.0f;
     public boolean duck = true;
     public String captionMode = "narration"; // narration=显示解说字幕，none=不显示文案，source=同步视频原文字幕
@@ -33,6 +33,11 @@ public final class Settings {
         return v;
     }
 
+    private static String normLayout(String s) {
+        if ("vertical".equals(s) || "landscape".equals(s) || "source".equals(s)) return s;
+        return "source";
+    }
+
     private static String normCaption(String s) {
         if ("none".equals(s) || "source".equals(s)) return s;
         return "narration";
@@ -51,7 +56,12 @@ public final class Settings {
         Settings s = new Settings();
         s.voice = LocalTts.normalizeVoice(sp.getString("voice", LocalTts.VOICE_MELO));
         s.style = normStyle(sp.getString("style", ScriptEngine.STYLE_STORY));
-        s.layout = "landscape".equals(sp.getString("layout", "vertical")) ? "landscape" : "vertical";
+        s.layout = normLayout(sp.getString("layout", "source"));
+        // 老版本默认把竖屏视频强制成 16:9 或 9:16；升级后一次性切回「跟原片大小」，用户之后仍可手动改画幅
+        if (!sp.getBoolean("layout_source_default_v5", false)) {
+            s.layout = "source";
+            sp.edit().putString("layout", "source").putBoolean("layout_source_default_v5", true).apply();
+        }
         float spd = sp.getFloat("speed", 1.0f);
         if (spd < 0.75f) spd = 0.8f;
         if (spd > 1.35f) spd = 1.3f;
@@ -70,7 +80,7 @@ public final class Settings {
         SharedPreferences.Editor e = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit();
         e.putString("voice", LocalTts.normalizeVoice(voice));
         e.putString("style", normStyle(style));
-        e.putString("layout", "landscape".equals(layout) ? "landscape" : "vertical");
+        e.putString("layout", normLayout(layout));
         e.putFloat("speed", Math.max(0.75f, Math.min(1.35f, speed)));
         e.putBoolean("duck", duck);
         e.putString("caption_mode", normCaption(captionMode));
@@ -87,7 +97,7 @@ public final class Settings {
         try {
             o.put("voice", voiced());
             o.put("style", normStyle(style));
-            o.put("layout", "landscape".equals(layout) ? "landscape" : "vertical");
+            o.put("layout", normLayout(layout));
             o.put("speed", speed);
             o.put("duck", duck);
             o.put("captionMode", normCaption(captionMode));
@@ -110,7 +120,7 @@ public final class Settings {
         if (o != null) {
             s.voice = LocalTts.normalizeVoice(o.optString("voice", s.voice));
             s.style = normStyle(o.optString("style", s.style));
-            s.layout = "landscape".equals(o.optString("layout", s.layout)) ? "landscape" : "vertical";
+            s.layout = normLayout(o.optString("layout", s.layout));
             float spd = (float) o.optDouble("speed", s.speed);
             if (spd < 0.75f) spd = 0.8f;
             if (spd > 1.35f) spd = 1.3f;

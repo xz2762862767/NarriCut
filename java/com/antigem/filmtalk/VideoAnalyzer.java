@@ -398,10 +398,10 @@ public final class VideoAnalyzer {
             // 轻量本地场景判断（不需要大模型，只做可解释的颜色 / 线条 / 肤色统计）
             beat.nature = beat.green > 0.20f;
             beat.city = !beat.nature && (
-                    (beat.sky > 0.05f && (beat.vertRatio > 0.52f || beat.neutral > 0.30f || beat.detail > 0.42f))
-                    || (beat.neutral > 0.34f && beat.vertRatio > 0.56f && beat.detail > 0.40f));
-            beat.crowd = beat.skin > 0.055f && beat.faceRatio < 0.06f
-                    && !(maxFaces >= 2 && beat.faceRatio > 0.07f);
+                    (beat.sky > 0.10f && beat.brightness > 0.30f && (beat.vertRatio > 0.54f || beat.detail > 0.45f))
+                    || (beat.sky > 0.12f && beat.neutral > 0.32f && beat.vertRatio > 0.58f && beat.detail > 0.44f));
+            beat.crowd = beat.skin > 0.095f && beat.faceRatio < 0.045f && maxFaces <= 1
+                    && beat.detail > 0.34f;
             // 雪景 / 冬日：整体明亮、颜色偏白偏冷、中性灰白占比高、画面细节不会太密
             beat.snow = !beat.crowd && !beat.city && !beat.nature
                     && beat.brightness > 0.62f && beat.colorfulness < 0.27f
@@ -503,7 +503,8 @@ public final class VideoAnalyzer {
                     sumSkin++;
                 }
                 if (g > r + 8 && g > b + 8 && g > 50) sumGreen++;
-                if ((b > 110 && b > r + 12 && g > r + 4) || (b > 150 && g > 140 && r > 100 && b >= r)) sumSky++;
+                // 天空/远景只在画面上半部分统计，避免室内白/蓝灯光和货架被误判成“城市高楼”
+                if (y < h * 0.42f && ((b > 110 && b > r + 12 && g > r + 4) || (b > 150 && g > 140 && r > 100 && b >= r))) sumSky++;
                 if (mx - mn < 28) sumNeutral++;
                 n++;
             }

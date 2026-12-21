@@ -575,22 +575,30 @@ public final class ScriptEngine {
     /** 把按时间顺序抽取的画面帧交给视觉大模型，让它真正“看懂画面里发生了什么”，再写出围绕该视频的精准解说词。 */
     public static JSONObject generateWithAi(Settings st, List<FrameExtractor.Frame> frames, int targetSeconds,
                                             String styleKey, String hint, VideoApi.CancelCheck cancel) throws Exception {
+        return generateWithAi(st, frames, targetSeconds, styleKey, hint, "", cancel);
+    }
+
+    /** transcript：原声台词参考（机器识别，可能含错字），只用于帮助模型理解人物、剧情与前后因果，不直接照念。 */
+    public static JSONObject generateWithAi(Settings st, List<FrameExtractor.Frame> frames, int targetSeconds,
+                                            String styleKey, String hint, String transcript,
+                                            VideoApi.CancelCheck cancel) throws Exception {
         if (frames == null || frames.isEmpty()) throw new Exception("没有可用的视频画面帧");
         if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
         int n = frames.size();
-        int wantSegs = Math.max(4, Math.min(16, Math.round(targetSeconds / 6.5f)));
-        int totalChars = Math.max(56, Math.min(600, Math.round(targetSeconds * 4.2f)));
+        int wantSegs = Math.max(4, Math.min(40, Math.round(targetSeconds / 5.8f)));
+        int totalChars = Math.max(56, Math.min(1300, Math.round(targetSeconds * 4.2f)));
+        int outTokens = Math.max(1400, Math.min(3800, wantSegs * 75 + 300));
         boolean zhipu = st.aiBaseUrl != null && st.aiBaseUrl.contains("bigmodel.cn");
         JSONObject body = new JSONObject();
         body.put("model", st.aiModel);
         applyThinkingOff(st, body, st.aiModel);
-        body.put("temperature", 0.72);
-        body.put("max_tokens", 2000);
+        body.put("temperature", 0.78);
+        body.put("max_tokens", outTokens);
         body.put("stream", false);
         JSONArray messages = new JSONArray();
         JSONObject sys = new JSONObject();
         sys.put("role", "system");
-        sys.put("content", "你是抖音千万粉的影视/动漫解说博主，最会把普通画面讲得有钩子、有悬念、有吐槽、有情绪。你不是在给画面写说明文，而是带着观众一起看戏：会卖关子、会替角色着急、会吐槽离谱之处，但绝不编造画面里没有的人物、剧情或结局。画面里的字幕、文字、弹幕、水印、台标、片名、logo、广告一律忽略，绝对不要念出来、不要引用、不要描述。只输出严格合法的 JSON，不要 markdown 代码块、解释或思考过程。");
+        sys.put("content", "你是抖音千万粉的影视/动漫深度解说博主，最擅长把画面讲成有信息量、有观点的剧情解析：观众看完不光知道发生了什么，还明白人物为什么这么做、实力强弱怎么比、这一步会带来什么后果。如果用户提供了作品/人物或画面、原声里能明确确认，你会像熟悉原著的解说一样直接使用正确的人物名、境界、门派和设定来拆解局势，也会替观众提问、算账、埋伏笔；认不准时绝不把别的作品人物硬套进来，更绝不编造画面与原声里没有的动作、武器招式、人物到场、胜负或结局——事实准确永远排在戏剧效果前面。画面里的字幕、文字、弹幕、水印、台标、logo、广告一律不要照念、不要引用、不要出现“字幕/文字显示”字样（只用来辅助理解人物和剧情）。只输出严格合法的 JSON，不要 markdown 代码块、解释或思考过程。");
         messages.put(sys);
         JSONObject user = new JSONObject();
         user.put("role", "user");
@@ -617,23 +625,37 @@ public final class ScriptEngine {
         StringBuilder p = new StringBuilder();
         p.append("请为这段视频写一条可以直接配音的中文解说词。\n");
         p.append("【解说风格】").append(styleInstruction(styleKey)).append("\n");
-        if (hint != null && !hint.trim().isEmpty()) p.append("【用户补充看点（优先采纳，但不要与画面明显矛盾）】").append(hint.trim()).append("\n");
+        if (hint != null && !hint.trim().isEmpty()) p.append("【用户补充看点（优先采纳，融入作品与人物设定）】").append(hint.trim()).append("\n");
+        if (transcript != null && !transcript.trim().isEmpty()) {
+            String tr = transcript.trim();
+            if (tr.length() > 1600) tr = tr.substring(0, 1600);
+            p.append("【原声台词参考（机器识别，可能有错字；只用于帮你判断人物、剧情、前因后果和设定，绝对不要照念，也不要提“台词/字幕/识别”）】\n").append(tr).append("\n");
+        }
         p.append("【目标时长】约 ").append(targetSeconds).append(" 秒，总字数约 ").append(totalChars).append(" 字。\n");
         p.append("【写作要求】\n");
-        p.append("- 先判断题材再定语气：恐怖/悬疑短剧就压低声音卖关子、制造紧张；搞笑/反差/沙雕就轻松吐槽；热血就燃；温情/甜宠就柔和。口吻要像真人博主在耳边唠嗑，不是念说明书。\n");
-        p.append("- 拒绝白描：每段必须 = 画面里的事实 + 你的解读/反应/情绪/悬念/吐槽。只报“谁走到哪、拿了什么、做了什么”是最直白无聊的流水账。\n");
-        p.append("  对比示例——太直白：他走到柜台前，从袖中取出一枚古钱币，在空中缓缓旋转，散发出诡异的微光。\n");
-        p.append("  清晰有解说感：大半夜的，一个穿官服的怪客走进便利店。他掏出一枚古钱往空中一抛，那枚钱竟然自己转了起来，看着就不对劲。\n");
-        p.append("  再比如——太直白：黑衣男子走进一条黑暗的走廊，里面空无一人。\n");
-        p.append("  清晰有解说感：黑衣大哥追进走廊，可里面空荡荡的，一个人影都没有。人还能凭空消失吗？\n");
-        p.append("- 像抖音清晰解说那样说话：短句为主、主谓宾完整、一句话只说清一件事，用常见直白的词，不要生造或误用词，不要文绉绉的比喻（如“枯骨般”“宛如”“仿佛”“似乎”“好像”）。每段都要能单独听懂，不要把一句话拆成两三段，也不要写单独成段的半截话/纯感叹（如“就在这节骨眼上。”“更离谱的是。”“竟然变成了惊恐！”“跟俩眼睛似的。”）。\n");
-        p.append("- 讲人物关系和处境：给角色起固定好记的称呼（如“夜班小哥”“官服怪客”“黑衣大哥”），同一人前后统一，不要每段都叫“男子/对方”。从表情动作合理推断情绪和意图（如“把小哥吓得不敢出声”“一看就来者不善”），但推断要克制、清楚。\n");
-        p.append("- 语气自然有节奏：可以有“注意看”“可问题在于”“结果”“原来”“等等”这类口语过渡，但不要每段都硬加吐槽、反问或感叹，更不要用“好家伙”“贼快”“纸片人”“这哥们儿”“跟……似的”这类滑头口头禅。开场第一句直接说事/抛悬念，结尾留一个自然的问题或悬念即可。\n");
-        p.append("- 禁止重复和车轱辘话：同一句感叹/反问/吐槽（例如“人还能凭空消失了？”“这也太邪门了”“这到底是怎么回事？”）全片最多出现一次；相邻两段不要换着词重复同一件事或同一个意思，每段都要带来新信息或新角度。\n");
-        p.append("- 严禁照读/引用画面字幕台词：不要写“某某沉声道/朗声道/开口道/说道：……”这类引语，也不要复述字幕原句；谈话内容用自己的话概括。画面里的字幕、文字、水印、弹幕、logo、台标、片名一律忽略。\n");
-        p.append("- 禁止空洞套话和注水词：“仿佛是某个……”“似乎/好像在……”“气氛紧张到了极点”“战火一触即发”“遮天蔽日”“埋下了……的种子”“商讨着应对之策”“身份各异”等一概不要；也不要写“画面中/镜头里/我们来看看”。\n");
-        p.append("- 只根据 at 对应画面能支撑的内容发挥：可以合理脑补人物的情绪、动机和观众吐槽，但不要编造画面里没有的新人物、新动作、新结局，也不要提前剧透下一帧的画面；认不准的作品/角色用固定外号，认得准的经典角色才用真名，绝不瞎编。用户补充看点优先采纳。\n");
-        p.append("- 每段 voice 约 16~30 字，最多 32 字，一到两句完整的话，口语自然、直接能配音；标点以逗号句号为主，少用破折号和感叹号；segments 写 ").append(Math.max(3, wantSegs - 2)).append("~").append(wantSegs + 1).append(" 段，覆盖视频从开头到结尾，不要只写开头几句；每帧一般写 1 段、最多 2 段，第二段写该帧之后的反应或变化，不要重复描述同一画面，长视频写到 ").append(Math.max(3, wantSegs - 2)).append(" 段以上。每段带 at：at 必须直接照抄这段解说对应画面帧标注的整数秒（该帧标注“约第 N 秒”就写 N，可 ±1 秒微调；若一帧写两段，第二段 at 写该帧秒数 +3~5 秒），按时间递增，相邻至少间隔 3 秒；只讲 at 那一帧正在发生的画面，不要提前讲下一帧的内容。\n");
+        p.append("- 先定内容定位：你在做“剧情/设定解析”式解说，不是给每张图配说明。先判断这段视频在讲什么，再把人物目标、处境、动机、实力对比、计划算计、前因后果讲清楚，让观众听完觉得“原来如此/这下懂了”。\n");
+        p.append("- 像懂原著的解说博主一样用知识，但只用在确定的地方：用户补充看点里写明的作品/人物名必须优先采用；没有补充时，只有画面、原声台词能明确确认的作品/角色才直接用真名、境界、门派/阵营、招式和设定。如果只是觉得画风像某部作品、无法确认，就只用固定的身份称呼（如“银甲男子”“面具人”“黑袍人”“红袍人”），前后统一，靠画面和台词分析人物动机、强弱、处境和因果；绝对不要把别的作品的人物名或设定硬套到这段视频里。\n");
+        p.append("- 开头先抓重点：用一两句直接点出这段最大的看点、人物目标或疑问（例如“这一战最关键的，不是正面硬拼，而是谁先亮出底牌”），别从天气、云雾、外貌开始报幕。\n");
+        p.append("- 中段有逻辑链：按时间顺序讲，但每段只讲一个信息点，段与段之间用因果、转折、递进连起来（可问题在于/更关键的是/说白了/换句话说/这意味着/正因如此/结果/原来/偏偏这时候/但别忘了）。多讲“为什么”和“后果”，少写“他长什么样、穿了什么、站在哪”。\n");
+        p.append("- 必须禁止看图说话式报幕：不要在句首用“一个戴面具的人/一个头戴……的男子/一个身影/只见一人”这类描述开头；全片“似乎在/仿佛/好像/宛如/看样子在”这类没底气的猜测词最多出现 1 次，不要用它凑句子。\n");
+        p.append("- 想象力用在“解读和观点”而不是编剧情：可以顺着画面和台词合理推断人物心理、算盘、潜台词和处境，替观众算账、拆穿小心思、给一句评价或金句；可以提问留悬念，但不要直接断言还没发生的胜负、招式和结局，不要编造画面与原声完全没有的新人物、新事件。\n");
+        p.append("  对比示例——报幕式（差）：一个戴着面具、双眼泛着红光的人出现在战场上，似乎在释放强大的力量。\n");
+        p.append("  解析式（好）：面具人退到后排才亮出红光，光效比刚才强了不止一倍，看样子这才是他压箱底的招数。\n");
+        p.append("  再对比——报幕式（差）：银甲战士挥舞着长剑，与敌人展开近身搏斗。\n");
+        p.append("  解析式（好）：银甲战士被围在中间还能一剑逼退三人，这身手明显不是普通士兵。\n");
+        p.append("- 【事实准确是底线】只写画面里真实看得到、原声里明确说到的内容：看到符咒/光效就写符咒/法术，不要把它编成拳头、刀剑等没出现的动作；画面没演到僵尸倒地、消失或被收服，就绝不能说“已经被解决/彻底解决/战斗结束了”，如果它转身跑了就如实写“跑了/逃了”；没看到某人到场就不要写他也在场。宁可少说一句，也不要编造动作、胜负和结局。\n");
+        p.append("- 场景一切换就重新认人：镜头转场后画面里出现谁就写谁。新场景如果是陌生男女/路人，不要沿用上一场的“老板/道长/师徒”称呼，也不要写“××跟来了/××在哪”，除非画面里确实出现。角色称呼固定：道士叫“道长/黑衣道长”，不要写成“僵尸道长”（会跟僵尸混淆）；僵尸叫“僵尸/怪客”。\n");
+        p.append("- 拿不准的细节干脆不写，只写确定的部分；可以提问留悬念（“接下来会怎样”），但不要替剧情下结论、不要预判还没发生的胜负。\n");
+        p.append("  事实对照——错误：道长一拳打在僵尸身上，僵尸已经被解决了。\n");
+        p.append("  事实对照——正确：道长甩出符咒，金光一下逼到僵尸面前，僵尸转身就往走廊里逃。\n");
+        p.append("  事实对照——错误：老板和道长师徒来到一个洞穴前，师徒俩要彻底解决僵尸了。\n");
+        p.append("  事实对照——正确：镜头一转，山洞前站着一对年轻男女，正举着手机拍照，刚才的僵尸和道长都没了踪影。\n");
+        p.append("- 像抖音清晰解说那样说话：每段 16~32 字、最多 34 字，一到两句完整的话，主谓宾清楚，用常见直白的词；不要油滑口头禅（好家伙/贼快/纸片人/这哥们儿/跟……似的），不要文绉绉的烂比喻（枯骨般/宛如/仿佛/似乎/好像），不要半截话或单独成段的纯感叹（如“就在这节骨眼上。”“更离谱的是。”“竟然变成了惊恐！”）。\n");
+        p.append("- 禁止重复和车轱辘话：同一句感慨/反问/吐槽全片最多出现一次；相邻两段不要换词重复同一个意思，每段都要带出新信息、新判断或新进展。\n");
+        p.append("- 严禁照读/引用画面字幕和原声台词：不要写“某某沉声道/朗声道/开口道/说道：……”这类引语，也不要复述原句；谈话内容用自己的话概括成分析和叙述。画面里的字幕、文字、水印、弹幕、logo、台标、片名一律忽略。\n");
+        p.append("- 禁止空洞套话：“仿佛是某个……”“气氛紧张到了极点”“战火一触即发”“遮天蔽日”“埋下了……的种子”“商讨着应对之策”“身份各异”等一概不要；也不要写“画面中/镜头里/这张图/我们来看看”。\n");
+        p.append("- 时间和画面依据：每段带 at，at 直接照抄这句解说对应画面帧标注的整数秒（该帧标注“约第 N 秒”就写 N，可 ±1 秒微调；若一帧写两段，第二段 at 写该帧秒数 +3~5 秒），按时间递增，相邻至少间隔 3 秒。只讲 at 附近画面与原声能支撑的内容，不提前剧透后面的画面；可以结合前面的信息做呼应和对比。\n");
+        p.append("- segments 写 ").append(Math.max(3, wantSegs - 2)).append("~").append(wantSegs + 1).append(" 段，每帧一般写 1 段、最多 2 段，覆盖视频从开头到结尾，长视频按帧数写足，每段 16~32 字，标点以逗号句号为主，少用破折号和感叹号。\n");
         p.append("- title 不超过 16 字，像爆款解说标题，有悬念或反差但不夸张造假；summary 一句话概括；screen 简述对应画面。\n");
         p.append("【输出】只输出最终 JSON，不要任何计划、说明、步骤、标签或思考过程：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"解说词\",\"screen\":\"画面\"}]}");
         JSONObject ft = new JSONObject();
@@ -695,7 +717,7 @@ public final class ScriptEngine {
             rb.put("model", repairModel);
             applyThinkingOff(st, rb, repairModel);
             rb.put("temperature", 0.2);
-            rb.put("max_tokens", 2000);
+            rb.put("max_tokens", outTokens);
             rb.put("stream", false);
             JSONArray rmsgs = new JSONArray();
             JSONObject rsys = new JSONObject();
@@ -703,7 +725,7 @@ public final class ScriptEngine {
             rsys.put("content", "你是JSON修复器。只输出最终合法 JSON，禁止输出计划、说明、写作步骤、标签或思考过程。格式：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"中文解说词\",\"screen\":\"画面\"}]}。只保留原回复里真正能配音的中文解说句子，删除写作说明/要求/计划/字幕水印引用/英文/JSON残片；如果原回复是计划或内容太少，就根据其中的中文内容重写成完整解说，共 " + Math.max(4, wantSegs - 2) + " 段左右，按时间递增的 at 覆盖 0 到 " + targetSeconds + " 秒，只输出 JSON。");
             JSONObject rusr = new JSONObject();
             rusr.put("role", "user");
-            String srcText = contentText.length() > 6000 ? contentText.substring(0, 6000) : contentText;
+            String srcText = contentText.length() > 9000 ? contentText.substring(0, 9000) : contentText;
             rusr.put("content", "把下面内容整理成规定 JSON（只输出 JSON）：\n" + srcText);
             rmsgs.put(rsys);
             rmsgs.put(rusr);
@@ -714,8 +736,8 @@ public final class ScriptEngine {
             if (!repairModel.equals(oldModel)) st.aiModel = repairModel;
             }
         }
-        int minSegs = targetSeconds >= 75 ? 8 : (targetSeconds >= 45 ? 5 : (targetSeconds >= 18 ? 3 : 2));
-        int trigger = targetSeconds >= 75 ? Math.max(6, wantSegs - 4) : Math.min(minSegs, 6);
+        int minSegs = targetSeconds >= 300 ? 20 : (targetSeconds >= 180 ? 14 : (targetSeconds >= 75 ? 8 : (targetSeconds >= 45 ? 5 : (targetSeconds >= 18 ? 3 : 2))));
+        int trigger = targetSeconds >= 75 ? Math.max(6, Math.min(wantSegs - 2, Math.round(wantSegs * 0.68f))) : Math.min(minSegs, 6);
         int rawCount = 0;
         StringBuilder rawAll = new StringBuilder();
         {
@@ -727,7 +749,7 @@ public final class ScriptEngine {
                 String cv = cleanAiNarration(cleanVoice(v));
                 if (cv.length() >= 8) {
                     rawCount++;
-                    if (rawAll.length() < 2000) rawAll.append(cv).append("\n");
+                    if (rawAll.length() < 6000) rawAll.append(cv).append("\n");
                 }
             }
         }
@@ -740,16 +762,16 @@ public final class ScriptEngine {
             JSONObject fb = new JSONObject();
             fb.put("model", fixModel);
             applyThinkingOff(st, fb, fixModel);
-            fb.put("temperature", 0.5);
-            fb.put("max_tokens", 2000);
+            fb.put("temperature", 0.55);
+            fb.put("max_tokens", outTokens);
             fb.put("stream", false);
             JSONArray fmsgs = new JSONArray();
             JSONObject fsys = new JSONObject();
             fsys.put("role", "system");
-            fsys.put("content", "你是抖音影视解说博主。只输出最终合法 JSON，禁止输出计划、说明或思考过程。格式：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"解说词\",\"screen\":\"画面\"}]}。解说要口语自然、有钩子有解读有吐槽、贴合原视频内容、有头有尾，不要平铺直叙报画面，不要提及字幕/文字/水印，不要编造画面里没有的剧情。");
+            fsys.put("content", "你是抖音影视动漫深度解说博主。只输出最终合法 JSON，禁止输出计划、说明或思考过程。格式：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"解说词\",\"screen\":\"画面\"}]}。解说要口语清晰，讲清人物动机、前因后果、实力对比和局势判断；像懂原著的解说一样用人物名和设定，不要报幕式描述长相，不要提字幕/文字/台词/画面，不要编造没有的剧情。");
             JSONObject fusr = new JSONObject();
             fusr.put("role", "user");
-            fusr.put("content", "下面是一个 " + targetSeconds + " 秒视频已有的解说和画面简述，内容太短不完整。请保留已有信息并把故事补完整，输出约 " + wantSegs + " 段、每段 20~36 字、at 按时间从 0 递增覆盖到 " + targetSeconds + " 秒：\n" + rawAll.toString().trim());
+            fusr.put("content", "下面是一个 " + targetSeconds + " 秒视频已有的解说和画面简述，内容太短不完整。请保留已有信息并把故事补完整，输出约 " + wantSegs + " 段、每段 16~30 字、at 按时间从 0 递增覆盖到 " + targetSeconds + " 秒：\n" + rawAll.toString().trim());
             fmsgs.put(fsys);
             fmsgs.put(fusr);
             fb.put("messages", fmsgs);
@@ -1019,6 +1041,11 @@ public final class ScriptEngine {
         if (t.length() < 10 || t.length() > 80) return false;
         String bare = t.replaceAll("[，。；！？,;!?…—\\-\\s]+", "");
         if (bare.matches("^(就在这|更离谱的是|结果|下一秒|可问题在于|就在这时|与此同时|没想到|紧接着|然而|可是|但是|于是|而且|另外|然后).{0,8}$")) return false;
+        if (t.matches("^一个.{0,14}(的人|男子|女子|身影).*")) return false;
+        int hedge = 0;
+        String[] hs = {"似乎在", "仿佛", "好像", "宛如", "似乎是"};
+        for (String h : hs) { int idx = t.indexOf(h); while (idx >= 0) { hedge++; idx = t.indexOf(h, idx + h.length()); } }
+        if (hedge >= 2) return false;
         if (t.matches(".*(字数|开场钩子|钩子[:：]|然后调整|调整每段|段落|segments?|JSON|json|输出格式|写作要求|写作公式|写作|计划|思路|思考过程|画面帧|模型|以下是|文案如下|标题[:：]|第一段|第二段|第[0-9一二三四五六七八九十]+段|符合.{0,8}字|总字数|voice|screen|title|summary|要求[:：]).*")) return false;
         if (t.matches("^[（(【\\[].*[）)】\\]]$")) return false;
         int han = 0;

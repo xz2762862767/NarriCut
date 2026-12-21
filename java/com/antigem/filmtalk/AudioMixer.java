@@ -281,7 +281,7 @@ public final class AudioMixer {
         int leadFrames = SR * Math.max(0, leadMs) / 1000;
         int gapFrames = SR * Math.max(0, gapMs) / 1000;
         int defaultTail = SR * Math.max(0, tailMs) / 1000;
-        int maxChars = vertical ? 13 : 20;
+        int maxChars = vertical ? 10 : 16;
         List<short[]> stereos = new ArrayList<>();
         int contentFrames = leadFrames;
         for (int i = 0; i < segs.size(); i++) {
@@ -348,7 +348,7 @@ public final class AudioMixer {
         int leadFrames = SR * 80 / 1000;
         int gapFrames = SR * 120 / 1000;
         int tailFrames = SR * 380 / 1000;
-        int maxChars = vertical ? 13 : 20;
+        int maxChars = vertical ? 10 : 16;
         int count = segs.size();
         List<short[]> stereos = new ArrayList<>();
         int[] starts = new int[count];

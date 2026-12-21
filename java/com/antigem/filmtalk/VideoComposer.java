@@ -1,6 +1,7 @@
 package com.antigem.filmtalk;
 
 import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
@@ -301,26 +302,27 @@ public final class VideoComposer {
             overlayCanvas = new Canvas(overlayBmp);
             titleCanvas = new Canvas(titleBmp);
             maxSubW = (int) (W * (vertical ? 0.86f : 0.84f));
-            float subSize = (vertical ? 62f : 50f) * u;
-            // 解说字幕：白纸墨字。自设计「NarriCut MoYun 墨韵体」优先映射系统衬线中文字体（宋体/思源宋体），没有时回退 serif
-            Typeface moYun;
+            float subSize = (vertical ? 84f : 66f) * u;
+            // 解说字幕：抖音参考同款大号粗体白字 + 黑色描边/落影 + 透明白光柔光背景，无标点，干净醒目
+            Typeface boldSans;
             try {
-                moYun = Typeface.create("serif", Typeface.BOLD);
+                boldSans = Typeface.create("sans-serif", Typeface.BOLD);
             } catch (Throwable t) {
-                moYun = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+                boldSans = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
             }
             subFill = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-            subFill.setTypeface(moYun);
+            subFill.setTypeface(boldSans);
             subFill.setTextSize(subSize);
-            subFill.setColor(0xFF171614);
+            subFill.setColor(0xFFFFFFFF);
             subFill.setTextAlign(Paint.Align.CENTER);
-            try { subFill.setLetterSpacing(0.02f); } catch (Throwable ignored) {}
-            subFill.setShadowLayer(1.5f * u, 0f, 1f * u, 0x33FFFFFF);
+            try { subFill.setLetterSpacing(0.015f); } catch (Throwable ignored) {}
+            subFill.setShadowLayer(8f * u, 0f, 2.5f * u, 0xCC000000);
             subStroke = new TextPaint(subFill);
             subStroke.setStyle(Paint.Style.STROKE);
-            subStroke.setStrokeWidth(7f * u);
+            subStroke.setStrokeWidth(9f * u);
             subStroke.setStrokeJoin(Paint.Join.ROUND);
-            subStroke.setColor(0xCCFFFFFF);
+            subStroke.setStrokeCap(Paint.Cap.ROUND);
+            subStroke.setColor(0xFF101010);
             subStroke.clearShadowLayer();
             int[] t = new int[2];
             GLES20.glGenTextures(1, t, 0);
@@ -373,54 +375,61 @@ public final class VideoComposer {
             if (idx >= 0 && idx < cues.size()) {
                 String text = cues.get(idx).text;
                 if (text != null && !text.isEmpty()) {
-                    // 直接用 Canvas.drawText + Paint.Align.CENTER 在 W/2 处绘制，
-                    // 彻底避开 StaticLayout 居中与 Paint.Align.CENTER 叠加导致的“字幕整体偏左/被裁切”问题。
+                    // 去掉逗号、句号、问号、感叹号、引号、破折号等所有标点，只留文字，画面更干净
                     String line = text.replace("\n", " ").replace("\r", " ").trim();
-                    float centerX = W / 2f;
-                    float baseSize = (vertical ? 64f : 50f) * u;
-                    float safeW = W - 110f * u;
-                    subFill.setTextAlign(Paint.Align.CENTER);
-                    subStroke.setTextAlign(Paint.Align.CENTER);
-                    subFill.setTextSize(baseSize);
-                    subStroke.setTextSize(baseSize);
-                    float textW = subFill.measureText(line);
-                    if (textW > safeW) {
-                        float ns = baseSize * safeW / textW;
-                        subFill.setTextSize(ns);
-                        subStroke.setTextSize(ns);
-                        textW = subFill.measureText(line);
+                    line = line.replaceAll("[，。、；：！？,.;:!?…—–\\-·~～\\\"'“”‘’《》〈〉（）()【】\\[\\]「」『』]", "");
+                    line = line.replaceAll("\\s+", " ").trim();
+                    if (!line.isEmpty()) {
+                        float centerX = W / 2f;
+                        float baseSize = (vertical ? 84f : 66f) * u;
+                        float safeW = W - 64f * u;
+                        subFill.setTextAlign(Paint.Align.CENTER);
+                        subStroke.setTextAlign(Paint.Align.CENTER);
+                        subFill.setTextSize(baseSize);
+                        subStroke.setTextSize(baseSize);
+                        float textW = subFill.measureText(line);
+                        if (textW > safeW) {
+                            float ns = baseSize * safeW / textW;
+                            subFill.setTextSize(ns);
+                            subStroke.setTextSize(ns);
+                            textW = subFill.measureText(line);
+                        }
+                        Paint.FontMetrics fm = subFill.getFontMetrics();
+                        // 解说话术直接压在原片字幕/文字所在的底部位置，正好重叠覆盖
+                        float bottomY = H * (vertical ? 0.92f : 0.955f);
+                        float baseline = bottomY - fm.descent;
+                        // 透明白光阴影背景：宽幅半透明暗影柔带盖住原片文字，文字周围再叠一层白色柔光，最后画粗体白字
+                        float gx = 46f * u, gy = 22f * u;
+                        float left = centerX - textW / 2f - gx;
+                        float right = centerX + textW / 2f + gx;
+                        float top = baseline + fm.ascent - gy;
+                        float bottom = baseline + fm.descent + gy;
+                        float bandHalfW = Math.max(textW / 2f + 46f * u, W * (vertical ? 0.39f : 0.41f));
+                        float bandLeft = centerX - bandHalfW;
+                        float bandRight = centerX + bandHalfW;
+                        float bandTop = baseline + fm.ascent - 20f * u;
+                        float bandBottom = baseline + fm.descent + 19f * u;
+                        try {
+                            Paint softShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                            softShadow.setColor(0x9C000000);
+                            softShadow.setMaskFilter(new BlurMaskFilter(16f * u, BlurMaskFilter.Blur.NORMAL));
+                            overlayCanvas.drawRoundRect(new RectF(bandLeft, bandTop, bandRight, bandBottom), 28f * u, 28f * u, softShadow);
+                            Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                            glow.setColor(0x3CFFFFFF);
+                            glow.setMaskFilter(new BlurMaskFilter(20f * u, BlurMaskFilter.Blur.NORMAL));
+                            overlayCanvas.drawRoundRect(new RectF(left + 10f * u, top + 8f * u, right - 10f * u, bottom - 8f * u), 26f * u, 26f * u, glow);
+                        } catch (Throwable ignored) {
+                            // 个别设备不支持 BlurMaskFilter 时退化为一层半透明暗底 + 淡白柔光，仍能压住原片文字
+                            Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
+                            dark.setColor(0x99000000);
+                            overlayCanvas.drawRoundRect(new RectF(bandLeft, bandTop, bandRight, bandBottom), 26f * u, 26f * u, dark);
+                            Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                            glow.setColor(0x1FFFFFFF);
+                            overlayCanvas.drawRoundRect(new RectF(left, top, right, bottom), 28f * u, 28f * u, glow);
+                        }
+                        overlayCanvas.drawText(line, centerX, baseline, subStroke);
+                        overlayCanvas.drawText(line, centerX, baseline, subFill);
                     }
-                    Paint.FontMetrics fm = subFill.getFontMetrics();
-                    float bottomY = H * (vertical ? 0.825f : 0.90f);
-                    float baseline = bottomY - fm.descent;
-                    float padH = 38f * u, padV = 18f * u;
-                    float boxW = Math.min(W - 36f * u, textW + padH * 2f);
-                    float boxLeft = (W - boxW) / 2f;
-                    float boxTop = baseline + fm.ascent - padV - 6f * u;
-                    float boxBottom = baseline + fm.descent + padV;
-                    RectF plateRect = new RectF(boxLeft, boxTop, boxLeft + boxW, boxBottom);
-                    float radius = 22f * u;
-                    // 纸感投影
-                    Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    shadow.setColor(0x55000000);
-                    shadow.setShadowLayer(12f * u, 0f, 4f * u, 0x66000000);
-                    overlayCanvas.drawRoundRect(plateRect, radius, radius, shadow);
-                    // 暖白纸底
-                    Paint plate = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    plate.setColor(0xF4FFFCF4);
-                    overlayCanvas.drawRoundRect(plateRect, radius, radius, plate);
-                    // 米金描边
-                    Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    border.setStyle(Paint.Style.STROKE);
-                    border.setStrokeWidth(2f * u);
-                    border.setColor(0xFFE2D0A8);
-                    overlayCanvas.drawRoundRect(plateRect, radius, radius, border);
-                    // 顶部细金线
-                    Paint accent = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    accent.setColor(0xFFFFB648);
-                    overlayCanvas.drawRoundRect(new RectF(centerX - 30f * u, boxTop + 1.5f * u, centerX + 30f * u, boxTop + 4f * u), 2f * u, 2f * u, accent);
-                    // 黑色墨字（不再用黑描边，保持纸面干净）
-                    overlayCanvas.drawText(line, centerX, baseline, subFill);
                 }
             }
             upload(overlayTex, overlayBmp);
@@ -636,9 +645,14 @@ public final class VideoComposer {
             overlay = new Overlay(W, H, o.vertical, o.cues, o.title);
             float[] stMatrix = new float[16];
 
-            // 竖屏：主画面略微上移，字幕居中放在画面下方；横屏居中
-            float mainCy = o.vertical ? 0.10f : 0.0f;
-            Quad mainQuad = makeExternalQuad(W, H, rawW, rawH, rotation, false, mainCy);
+            // 画布与源视频比例一致（如「跟原片大小」）时铺满画面、不偏移不裁切；其它画幅才按竖屏上移/横屏居中适配
+            int dispW = (rotation % 180 == 0) ? rawW : rawH;
+            int dispH = (rotation % 180 == 0) ? rawH : rawW;
+            float srcAspect = dispW / (float) Math.max(1, dispH);
+            float outAspect = W / (float) Math.max(1, H);
+            boolean aspectMatch = Math.abs(srcAspect - outAspect) / Math.max(0.01f, srcAspect) < 0.015f;
+            float mainCy = aspectMatch ? 0.0f : (o.vertical ? 0.10f : 0.0f);
+            Quad mainQuad = makeExternalQuad(W, H, rawW, rawH, rotation, aspectMatch, mainCy);
             Quad fullBitmap = fullBitmapQuad();
             int barHpx = Math.max(5, Math.round((o.vertical ? 7f : 6f) * Math.min(W, H) / 1080f));
             float barY0 = -1f;

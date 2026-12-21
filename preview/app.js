@@ -31,7 +31,7 @@
   var STAGE_NAMES = ['本地画面分析', '生成解说文案', '合成神经网络配音', '渲染字幕画面', '封装最终成片'];
 
   var state = {
-    settings: { voice: 'melo', style: 'story', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
+    settings: { voice: 'melo', style: 'story', layout: 'source', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
     voices: DEFAULT_VOICES.slice(),
     history: [],
     clip: null,
@@ -123,7 +123,7 @@
     return {
       voice: normVoice(s.voice || 'melo'),
       style: STYLES[s.style] ? s.style : 'story',
-      layout: s.layout === 'landscape' ? 'landscape' : 'vertical',
+      layout: (s.layout === 'landscape' || s.layout === 'vertical') ? s.layout : 'source',
       speed: Number(s.speed) > 0 ? Number(s.speed) : 1,
       duck: s.duck !== false,
       captionMode: (s.captionMode === 'none' || s.captionMode === 'source') ? s.captionMode : 'narration',
@@ -269,7 +269,7 @@
     var sec = clipSec();
     if (!sec) return 0;
     if (state.durationSec > 0) return Math.max(3, Math.min(state.durationSec, sec));
-    return Math.max(3, Math.min(sec, 180));
+    return Math.max(3, Math.min(sec, 600));
   }
 
   // ------------------------------------------------------------ 设置持久化
@@ -335,6 +335,12 @@
     return '▶ 试听';
   }
 
+  function layoutLabel(l) {
+    if (l === 'landscape') return '横屏 16:9';
+    if (l === 'vertical') return '竖屏 9:16';
+    return '跟原片大小';
+  }
+
   function renderVoices() {
     var p = state.preview || {};
     var html = '';
@@ -398,8 +404,10 @@
       $('durHint').textContent = '成片会自动对齐配音';
     } else if (state.durationSec > 0) {
       $('durHint').textContent = '成片约 ' + state.durationSec + ' 秒 · 按实测配音语速自动配文案';
+    } else if (sec > 600) {
+      $('durHint').textContent = '原片 ' + fmtDur(sec * 1000) + '，默认完整生成前 10 分钟（可改选 30/45/60/90 秒）';
     } else if (sec > 180) {
-      $('durHint').textContent = '原片 ' + fmtDur(sec * 1000) + '，默认精剪前 3 分钟（可改选 30/45/60/90 秒）';
+      $('durHint').textContent = '原片 ' + fmtDur(sec * 1000) + '，完整生成（长视频耗时较久，请保持前台）';
     } else if (sec > 60) {
       $('durHint').textContent = '跟原片 ≈ ' + sec + ' 秒 · 完整生成，长视频渲染耗时较久';
     } else {
@@ -609,8 +617,8 @@
     dot.classList.toggle('busy', running);
     dot.classList.toggle('err', showError);
     $('previewStateText').textContent = running ? '生成中' : showError ? '生成失败' : showResult ? '最新成片' : '等待生成';
-    if (showResult && item.ratio) $('previewRatio').textContent = item.ratio === '16:9' ? '横屏 16:9' : '竖屏 9:16';
-    else $('previewRatio').textContent = cur().layout === 'landscape' ? '横屏 16:9' : '竖屏 9:16';
+    if (showResult && item.ratio) $('previewRatio').textContent = item.ratio === '16:9' ? '横屏 16:9' : (item.ratio === '9:16' ? '竖屏 9:16' : '原片 ' + item.ratio);
+    else $('previewRatio').textContent = layoutLabel(cur().layout);
 
     setupHeroVideo(showResult ? item : null);
     if (running) updateProgressUI();
@@ -634,7 +642,7 @@
     } else {
       var sec = effectiveTargetSec();
       var eta = sec <= 30 ? '约 40 秒~1 分钟' : (sec <= 60 ? '约 1~2 分钟' : (sec <= 120 ? '约 2~4 分钟' : '约 3~6 分钟'));
-      note = (cur().aiMode ? 'AI 精准解说 · ' : '本地离线 · ') + '约 ' + sec + ' 秒 · ' + (cur().layout === 'landscape' ? '横屏 16:9' : '竖屏 9:16') + ' · ' +
+      note = (cur().aiMode ? 'AI 精准解说 · ' : '本地离线 · ') + '约 ' + sec + ' 秒 · ' + layoutLabel(cur().layout) + ' · ' +
         STYLES[cur().style].name + ' · ' + currentVoice().name + ' · 预计 ' + eta +
         (sec > 60 ? ' · 长视频请保持前台' : '');
     }
@@ -1395,7 +1403,7 @@
     $('layoutSeg').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('button') : null;
       if (!b) return;
-      state.settings.layout = b.dataset.layout === 'landscape' ? 'landscape' : 'vertical';
+      state.settings.layout = (b.dataset.layout === 'landscape' || b.dataset.layout === 'vertical') ? b.dataset.layout : 'source';
       renderOptionSegs();
       renderHero();
       renderCTA();

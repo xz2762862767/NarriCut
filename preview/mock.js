@@ -1,5 +1,5 @@
 (function () {
-  var settings = { voice: 'melo', style: 'story', layout: 'vertical', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash' };
+  var settings = { voice: 'melo', style: 'story', layout: 'source', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash' };
   var voices = [
     { id: 'melo', name: '标准女声', desc: '自然清亮 · 短视频解说范', tag: '推荐', neural: true },
     { id: 'narrator', name: '故事男声', desc: '低沉磁性 · 抖音影视解说范', tag: '新', neural: true },
@@ -39,7 +39,7 @@
 
   window.Native = {
     getBootstrap: function () {
-      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '4.0.0', sdk: 34 });
+      return JSON.stringify({ settings: settings, voices: voices, history: history, engine: { running: running }, version: '5.0.0', sdk: 34 });
     },
     saveSettings: function (json) {
       settings = JSON.parse(json);

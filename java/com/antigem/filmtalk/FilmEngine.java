@@ -140,7 +140,9 @@ public final class FilmEngine {
             File source = new File(videoPath);
             if (videoPath.isEmpty() || !source.exists()) throw new JobError("请先上传一个影视片段");
             String style = normStyle(plan.optString("style", ScriptEngine.STYLE_STORY));
-            boolean vertical = !"landscape".equals(plan.optString("layout", "vertical"));
+            String layoutOpt = plan.optString("layout", "source");
+            if (!"vertical".equals(layoutOpt) && !"landscape".equals(layoutOpt)) layoutOpt = "source";
+            boolean sourceLayout = "source".equals(layoutOpt);
             int targetSecOpt = plan.optInt("durationSec", 0);
             float speed = (float) plan.optDouble("speed", 1.0);
             if (speed < 0.7f) speed = 0.75f;
@@ -162,20 +164,33 @@ public final class FilmEngine {
             Util.deleteRecursive(workDir);
             workDir.mkdirs();
 
-            // 探测源视频时长 / 分辨率
+            // 探测源视频时长 / 分辨率 / 旋转方向（「跟原片大小」用它作为输出画布）
             long clipDurMs = 0L;
+            int srcDispW = 0, srcDispH = 0;
             MediaMetadataRetriever mmr = new MediaMetadataRetriever();
             try {
                 mmr.setDataSource(source.getAbsolutePath());
                 String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                 if (d != null) clipDurMs = Long.parseLong(d);
+                String sw = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                String sh = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                String rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                int w = 0, h = 0, r = 0;
+                try { if (sw != null) w = Integer.parseInt(sw.trim()); } catch (Throwable ignored) {}
+                try { if (sh != null) h = Integer.parseInt(sh.trim()); } catch (Throwable ignored) {}
+                try { if (rot != null) r = Integer.parseInt(rot.trim()); } catch (Throwable ignored) {}
+                if (w > 0 && h > 0) {
+                    if (r == 90 || r == 270) { srcDispW = h; srcDispH = w; }
+                    else { srcDispW = w; srcDispH = h; }
+                }
             } catch (Throwable ignored) {
             } finally {
                 try { mmr.release(); } catch (Throwable ignored) {}
             }
             if (clipDurMs > 0 && clipDurMs < 2500) throw new JobError("片段太短了，请上传至少 3 秒的视频");
+            final boolean vertical = sourceLayout ? !(srcDispW > 0 && srcDispW > srcDispH) : "vertical".equals(layoutOpt);
 
-            final int MAX_SEC = 180;
+            final int MAX_SEC = 600;
             int clipSec = clipDurMs > 0 ? (int) Math.ceil(clipDurMs / 1000.0) : 45;
             int targetSec;
             if (targetSecOpt > 0) targetSec = Math.min(targetSecOpt, clipSec);
@@ -188,7 +203,25 @@ public final class FilmEngine {
             List<SpeechExtractor.Segment> timedSegments = new ArrayList<>();
             String asrNote = "";
             if (useAi) {
-                emitProgress(0, 8, "AI 精准解说模式：跳过本地识别，将抽取画面帧交给视觉模型理解画面…");
+                // AI 模式也尝试离线识别一遍原声台词（仅作为剧情/人物参考交给 AI，不直接当文案），让解说更懂人物关系和因果
+                emitProgress(0, 6, "正在识别原声台词，帮助 AI 更准确理解剧情与人物关系…");
+                try {
+                    final int[] asrOv = {8};
+                    SpeechExtractor.CancelCheck asrCancel = new SpeechExtractor.CancelCheck() {
+                        @Override public void check() throws Exception { checkCancelled(); }
+                    };
+                    SpeechExtractor.Progress asrP = new SpeechExtractor.Progress() {
+                        @Override public void onProgress(int percent, String message) {
+                            if (cancelled || message == null) return;
+                            if (message.startsWith("正在识别原声台词") && asrOv[0] < 11) asrOv[0]++;
+                            emitProgress(0, asrOv[0], "原声识别（仅供 AI 参考剧情）：" + message);
+                        }
+                    };
+                    timedSegments = SpeechExtractor.transcribeSegments(ctx, source, analyzeDurMs, asrP, asrCancel);
+                } catch (Exception e) {
+                    if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
+                    timedSegments = new ArrayList<>();
+                }
             } else {
             emitProgress(0, 1, "正在识别视频原声台词…");
             try {
@@ -226,7 +259,7 @@ public final class FilmEngine {
             int avgSegLen = hasSpeech ? transcriptChars / Math.max(1, timedSegments.size()) : 0;
             boolean denseSpeech = hasSpeech && transcriptChars >= Math.max(14, targetSec * 3 / 2)
                     && speechMs >= analyzeDurMs * 32 / 100 && timedSegments.size() >= 2 && avgSegLen >= 5;
-            final boolean timedMode = denseSpeech && targetSec > 25;
+            final boolean timedMode = denseSpeech && targetSec > 25 && !useAi;
             // 交叉式解说（长视频原声模式）：每 3 句只解说 2 句，留 1 句让视频原声自己说话
             List<SpeechExtractor.Segment> narrateSegments = timedSegments;
             boolean crossSkipped = false;
@@ -351,15 +384,25 @@ public final class FilmEngine {
             JSONObject script;
             if (useAi) {
                 emitProgress(1, 34, "AI 正在逐帧看懂画面内容，并撰写围绕本视频的精准解说词…");
-                int fc = Math.max(6, Math.min(16, Math.round(targetSec / 6.5f)));
+                int fc = Math.max(6, Math.min(28, Math.round(targetSec / 5.0f)));
                 VideoApi.CancelCheck aiCancel = new VideoApi.CancelCheck() {
                     @Override public boolean isCancelled() { return cancelled; }
                 };
                 List<FrameExtractor.Frame> aiFrames = FrameExtractor.extract(source, analyzeDurMs, fc, 640, null, new FrameExtractor.CancelCheck() {
                     @Override public void check() throws Exception { checkCancelled(); }
                 });
+                StringBuilder transcriptSb = new StringBuilder();
+                if (timedSegments != null) {
+                    for (SpeechExtractor.Segment sg : timedSegments) {
+                        if (sg == null || sg.text == null) continue;
+                        String tx = sg.text.trim();
+                        if (tx.isEmpty()) continue;
+                        if (transcriptSb.length() > 1500) break;
+                        transcriptSb.append(Math.round(sg.startMs / 1000.0)).append("s:").append(tx).append(" ");
+                    }
+                }
                 try {
-                    script = ScriptEngine.generateWithAi(settings, aiFrames, targetSec, scriptStyle, hint, aiCancel);
+                    script = ScriptEngine.generateWithAi(settings, aiFrames, targetSec, scriptStyle, hint, transcriptSb.toString().trim(), aiCancel);
                 } catch (Exception aiErr) {
                     if (cancelled || aiErr instanceof VideoApi.CancelledException || aiErr instanceof InterruptedException
                             || "cancelled".equals(aiErr.getMessage())) throw aiErr;
@@ -374,27 +417,51 @@ public final class FilmEngine {
                     } else if (aiErr.getMessage() != null && !aiErr.getMessage().trim().isEmpty()) {
                         why = shorten(aiErr.getMessage(), 24);
                     }
-                    emitProgress(1, 34, why + "，已自动切换为本地离线画面解说继续生成…");
-                    if (analysis == null) {
-                        final int[] lastOverall = {34};
-                        VideoAnalyzer.CancelCheck vc = new VideoAnalyzer.CancelCheck() {
-                            @Override public void check() throws Exception { checkCancelled(); }
-                        };
-                        VideoAnalyzer.Progress vp1 = new VideoAnalyzer.Progress() {
-                            @Override public void onProgress(int done, int total, String message) {
-                                int overall = 34 + (int) Math.round(4.0 * done / Math.max(1, total));
-                                if (overall > lastOverall[0]) lastOverall[0] = overall;
-                                emitProgress(0, lastOverall[0], message);
-                            }
-                        };
-                        analysis = VideoAnalyzer.analyze(source, analyzeDurMs, segCount, vp1, vc);
-                        checkCancelled();
+                    // 优先用刚识别出的原声台词接手解说：内容仍然围绕视频本身，避免退回“钢筋森林/人山人海”这类错位画面模板
+                    int trChars = 0;
+                    if (timedSegments != null) {
+                        for (SpeechExtractor.Segment sg : timedSegments) {
+                            if (sg != null && sg.text != null) trChars += sg.text.trim().length();
+                        }
                     }
-                    script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec, autoGapMs);
-                    script.put("aiFallback", true);
-                    script.put("aiError", why);
-                    String sum = script.optString("summary", "");
-                    script.put("summary", (sum.isEmpty() ? "" : sum + " ") + "（" + why + "，本片已自动改用本地离线画面智能解说）");
+                    JSONObject transcriptScript = null;
+                    if (timedSegments != null && timedSegments.size() >= 2 && trChars >= 24) {
+                        emitProgress(1, 34, why + "，已自动改用原声台词解说继续生成…");
+                        try {
+                            transcriptScript = ScriptEngine.generateFromTranscript(timedSegments, scriptStyle);
+                        } catch (Exception ignored) {
+                            transcriptScript = null;
+                        }
+                    }
+                    if (transcriptScript != null) {
+                        script = transcriptScript;
+                        script.put("aiFallback", true);
+                        script.put("aiError", why);
+                        String sum = script.optString("summary", "");
+                        script.put("summary", (sum.isEmpty() ? "" : sum + " ") + "（" + why + "，本片已自动改用原声台词解说）");
+                    } else {
+                        emitProgress(1, 34, why + "，已自动切换为本地离线画面解说继续生成…");
+                        if (analysis == null) {
+                            final int[] lastOverall = {34};
+                            VideoAnalyzer.CancelCheck vc = new VideoAnalyzer.CancelCheck() {
+                                @Override public void check() throws Exception { checkCancelled(); }
+                            };
+                            VideoAnalyzer.Progress vp1 = new VideoAnalyzer.Progress() {
+                                @Override public void onProgress(int done, int total, String message) {
+                                    int overall = 34 + (int) Math.round(4.0 * done / Math.max(1, total));
+                                    if (overall > lastOverall[0]) lastOverall[0] = overall;
+                                    emitProgress(0, lastOverall[0], message);
+                                }
+                            };
+                            analysis = VideoAnalyzer.analyze(source, analyzeDurMs, segCount, vp1, vc);
+                            checkCancelled();
+                        }
+                        script = ScriptEngine.generate(analysis, targetSec, scriptStyle, hint, "", charsPerSec, autoGapMs);
+                        script.put("aiFallback", true);
+                        script.put("aiError", why);
+                        String sum = script.optString("summary", "");
+                        script.put("summary", (sum.isEmpty() ? "" : sum + " ") + "（" + why + "，本片已自动改用本地离线画面智能解说）");
+                    }
                 }
                 checkCancelled();
             } else if (timedMode) {
@@ -580,7 +647,7 @@ public final class FilmEngine {
                         autoGapMs, crossStyle ? 200 : 140, crossStyle ? 650 : 450);
                 emitProgress(3, 69, crossStyle ? "正在交叉式混音：旁白与原声交替出现…" : "正在混合旁白与原声氛围…");
             }
-            if (narr.totalMs > 360000) throw new JobError("解说时长过长，请缩短目标时长后重试");
+            if (narr.totalMs > 900000) throw new JobError("解说时长过长，请缩短目标时长后重试");
             // 字幕模式：显示解说字幕 / 不显示文案 / 同步视频原文字幕
             List<AudioMixer.Cue> displayCues;
             if ("none".equals(captionMode)) {
@@ -598,8 +665,17 @@ public final class FilmEngine {
             AudioMixer.mixToM4a(source, narr.stereo, effectiveDuck, audioFile, ac, dynamicDuck);
             checkCancelled();
 
-            final int outW = vertical ? 1080 : 1920;
-            final int outH = vertical ? 1920 : 1080;
+            int canvasW, canvasH;
+            if (sourceLayout) {
+                int[] dim = fitSourceCanvas(srcDispW, srcDispH);
+                canvasW = dim[0];
+                canvasH = dim[1];
+            } else {
+                canvasW = vertical ? 1080 : 1920;
+                canvasH = vertical ? 1920 : 1080;
+            }
+            final int outW = canvasW;
+            final int outH = canvasH;
             emitProgress(3, 73, "正在渲染画面、字幕与标题卡…");
             File videoOnly = new File(workDir, "video_only.mp4");
             VideoComposer.Options opt = new VideoComposer.Options();
@@ -650,7 +726,7 @@ public final class FilmEngine {
             item.model = script.optBoolean("aiFallback", false) ? "本地画面智能解说（AI限流自动回退）"
                     : (useAi ? ("AI精准解说 · " + settings.aiModel) : LocalTts.engineName(usedVoice));
             item.resolution = outW + "×" + outH;
-            item.ratio = vertical ? "9:16" : "16:9";
+            item.ratio = sourceLayout ? ratioLabel(outW, outH) : (vertical ? "9:16" : "16:9");
             item.width = outW;
             item.height = outH;
             item.durationMs = narr.totalMs;
@@ -691,11 +767,39 @@ public final class FilmEngine {
         }
     }
 
+    /** 「跟原片大小」画布：输出分辨率与上传视频显示分辨率一致（最大边超过 1920 时等比缩到 1920，奇数取偶）。 */
+    private static int[] fitSourceCanvas(int srcW, int srcH) {
+        if (srcW < 16 || srcH < 16) return new int[]{1080, 1920};
+        int w = srcW, h = srcH;
+        int maxSide = Math.max(w, h);
+        if (maxSide > 1920) {
+            double scale = 1920.0 / maxSide;
+            w = (int) Math.round(w * scale);
+            h = (int) Math.round(h * scale);
+        }
+        w = Math.max(2, w & ~1);
+        h = Math.max(2, h & ~1);
+        // 常见竖屏/横屏分辨率直接按原片；特别极端的长条比例给个兜底
+        if (w > 1920) w = 1920;
+        if (h > 1920) h = 1920;
+        return new int[]{w, h};
+    }
+
+    private static String ratioLabel(int w, int h) {
+        int a = Math.max(1, w), b = Math.max(1, h);
+        int x = a, y = b;
+        while (y != 0) { int t = x % y; x = y; y = t; }
+        int g = Math.max(1, x);
+        int rw = a / g, rh = b / g;
+        if (rw <= 32 && rh <= 32) return rw + ":" + rh;
+        return String.format(Locale.US, "%.2f:1", (float) a / b);
+    }
+
     /** 把视频原声识别文案按原时间轴做成字幕（「同步原文字幕」模式用，不依赖旁白是否在说话）。 */
     private static List<AudioMixer.Cue> buildSourceCues(List<SpeechExtractor.Segment> segs, boolean vertical) {
         List<AudioMixer.Cue> cues = new ArrayList<>();
         if (segs == null) return cues;
-        int maxChars = vertical ? 13 : 20;
+        int maxChars = vertical ? 10 : 16;
         for (SpeechExtractor.Segment sg : segs) {
             if (sg == null || sg.text == null || sg.text.trim().isEmpty()) continue;
             String text = sg.text.trim();
