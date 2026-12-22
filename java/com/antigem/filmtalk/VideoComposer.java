@@ -65,6 +65,7 @@ public final class VideoComposer {
         public long totalMs;
         public String title;
         public List<AudioMixer.Cue> cues;
+        public float captionCenterFrac; // >0 表示已检测到原片对话字幕的纵向中心比例（0..1），解说字幕压到同一位置
     }
 
     // ------------------------------------------------------------ GL 工具
@@ -284,6 +285,7 @@ public final class VideoComposer {
         final boolean vertical;
         final float u;
         final List<AudioMixer.Cue> cues;
+        final float captionCenterFrac;
         Bitmap overlayBmp, titleBmp;
         Canvas overlayCanvas, titleCanvas;
         int overlayTex = -1, titleTex = -1;
@@ -291,12 +293,13 @@ public final class VideoComposer {
         TextPaint subFill, subStroke;
         int maxSubW;
 
-        Overlay(int W, int H, boolean vertical, List<AudioMixer.Cue> cues, String title) {
+        Overlay(int W, int H, boolean vertical, List<AudioMixer.Cue> cues, String title, float captionCenterFrac) {
             this.W = W;
             this.H = H;
             this.vertical = vertical;
             this.u = Math.min(W, H) / 1080f;
             this.cues = cues;
+            this.captionCenterFrac = captionCenterFrac;
             overlayBmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             titleBmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             overlayCanvas = new Canvas(overlayBmp);
@@ -395,20 +398,26 @@ public final class VideoComposer {
                             textW = subFill.measureText(line);
                         }
                         Paint.FontMetrics fm = subFill.getFontMetrics();
-                        // 解说话术直接压在原片字幕/文字所在的底部位置，正好重叠覆盖
-                        float bottomY = H * (vertical ? 0.92f : 0.955f);
-                        float baseline = bottomY - fm.descent;
+                        // 精准对齐原片对话字幕：检测到原文字幕位置时，让解说文案中心正好压在原文字幕中心上
+                        float centerFrac = (captionCenterFrac > 0.55f && captionCenterFrac < 0.975f) ? captionCenterFrac : 0.893f;
+                        float centerY = H * centerFrac;
+                        float baseline = centerY - (fm.ascent + fm.descent) / 2f;
+                        float topLimit = 18f * u - fm.ascent;
+                        float bottomLimit = H - 16f * u - fm.descent;
+                        if (baseline > bottomLimit) baseline = bottomLimit;
+                        if (baseline < topLimit) baseline = topLimit;
                         // 透明白光阴影背景：宽幅半透明暗影柔带盖住原片文字，文字周围再叠一层白色柔光，最后画粗体白字
                         float gx = 46f * u, gy = 22f * u;
                         float left = centerX - textW / 2f - gx;
                         float right = centerX + textW / 2f + gx;
                         float top = baseline + fm.ascent - gy;
                         float bottom = baseline + fm.descent + gy;
-                        float bandHalfW = Math.max(textW / 2f + 46f * u, W * (vertical ? 0.39f : 0.41f));
+                        float bandHalfW = Math.max(textW / 2f + 46f * u, W * (vertical ? 0.42f : 0.44f));
                         float bandLeft = centerX - bandHalfW;
                         float bandRight = centerX + bandHalfW;
-                        float bandTop = baseline + fm.ascent - 20f * u;
-                        float bandBottom = baseline + fm.descent + 19f * u;
+                        float bandHalfH = Math.max((fm.descent - fm.ascent) / 2f + 22f * u, H * 0.052f);
+                        float bandTop = Math.max(4f * u, centerY - bandHalfH);
+                        float bandBottom = Math.min(H - 6f * u, centerY + bandHalfH);
                         try {
                             Paint softShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
                             softShadow.setColor(0x9C000000);
@@ -642,7 +651,7 @@ public final class VideoComposer {
             dec.configure(fmt, decoderSurface, null, 0);
             dec.start();
 
-            overlay = new Overlay(W, H, o.vertical, o.cues, o.title);
+            overlay = new Overlay(W, H, o.vertical, o.cues, o.title, o.captionCenterFrac);
             float[] stMatrix = new float[16];
 
             // 画布与源视频比例一致（如「跟原片大小」）时铺满画面、不偏移不裁切；其它画幅才按竖屏上移/横屏居中适配

@@ -585,8 +585,9 @@ public final class ScriptEngine {
         if (frames == null || frames.isEmpty()) throw new Exception("没有可用的视频画面帧");
         if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
         int n = frames.size();
-        int wantSegs = Math.max(4, Math.min(40, Math.round(targetSeconds / 5.8f)));
-        int totalChars = Math.max(56, Math.min(1300, Math.round(targetSeconds * 4.2f)));
+        // 留出约 30% 的原声呼吸空间：解说不要铺满全片，交叉式才有停顿、不乱赶
+        int wantSegs = Math.max(4, Math.min(34, Math.round(targetSeconds / 6.8f)));
+        int totalChars = Math.max(44, Math.min(1000, Math.round(targetSeconds * 3.0f)));
         int outTokens = Math.max(1400, Math.min(3800, wantSegs * 75 + 300));
         boolean zhipu = st.aiBaseUrl != null && st.aiBaseUrl.contains("bigmodel.cn");
         JSONObject body = new JSONObject();
@@ -654,8 +655,8 @@ public final class ScriptEngine {
         p.append("- 禁止重复和车轱辘话：同一句感慨/反问/吐槽全片最多出现一次；相邻两段不要换词重复同一个意思，每段都要带出新信息、新判断或新进展。\n");
         p.append("- 严禁照读/引用画面字幕和原声台词：不要写“某某沉声道/朗声道/开口道/说道：……”这类引语，也不要复述原句；谈话内容用自己的话概括成分析和叙述。画面里的字幕、文字、水印、弹幕、logo、台标、片名一律忽略。\n");
         p.append("- 禁止空洞套话：“仿佛是某个……”“气氛紧张到了极点”“战火一触即发”“遮天蔽日”“埋下了……的种子”“商讨着应对之策”“身份各异”等一概不要；也不要写“画面中/镜头里/这张图/我们来看看”。\n");
-        p.append("- 时间和画面依据：每段带 at，at 直接照抄这句解说对应画面帧标注的整数秒（该帧标注“约第 N 秒”就写 N，可 ±1 秒微调；若一帧写两段，第二段 at 写该帧秒数 +3~5 秒），按时间递增，相邻至少间隔 3 秒。只讲 at 附近画面与原声能支撑的内容，不提前剧透后面的画面；可以结合前面的信息做呼应和对比。\n");
-        p.append("- segments 写 ").append(Math.max(3, wantSegs - 2)).append("~").append(wantSegs + 1).append(" 段，每帧一般写 1 段、最多 2 段，覆盖视频从开头到结尾，长视频按帧数写足，每段 16~32 字，标点以逗号句号为主，少用破折号和感叹号。\n");
+        p.append("- 时间和画面依据：每段带 at，at 直接照抄这句解说对应画面帧标注的整数秒（该帧标注“约第 N 秒”就写 N，可 ±1 秒微调），按时间递增，相邻至少间隔 4 秒；一句只对应它 at 的那一帧画面，不要跨帧乱配。只讲 at 附近画面与原声能支撑的内容，不提前剧透后面的画面；可以结合前面的信息做呼应和对比。\n");
+        p.append("- segments 写 ").append(Math.max(3, wantSegs - 1)).append("~").append(wantSegs + 1).append(" 段，每段 16~30 字；**每帧最多写 1 段**，只挑有信息量的帧写，不必每帧都写，相邻 at 至少间隔 4 秒（留出原声喘息的空档）。覆盖视频从开头到结尾，长视频按帧数写足；标点以逗号句号为主，少用破折号和感叹号。\n");
         p.append("- title 不超过 16 字，像爆款解说标题，有悬念或反差但不夸张造假；summary 一句话概括；screen 简述对应画面。\n");
         p.append("【输出】只输出最终 JSON，不要任何计划、说明、步骤、标签或思考过程：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"解说词\",\"screen\":\"画面\"}]}");
         JSONObject ft = new JSONObject();

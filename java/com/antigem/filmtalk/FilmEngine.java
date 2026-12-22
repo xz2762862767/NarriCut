@@ -143,6 +143,9 @@ public final class FilmEngine {
             String layoutOpt = plan.optString("layout", "source");
             if (!"vertical".equals(layoutOpt) && !"landscape".equals(layoutOpt)) layoutOpt = "source";
             boolean sourceLayout = "source".equals(layoutOpt);
+            String syncMode = plan.optString("syncMode", "accurate");
+            if (!"standard".equals(syncMode) && !"strict".equals(syncMode)) syncMode = "accurate";
+            final float aiMaxSpeed = "strict".equals(syncMode) ? 1.48f : 1.42f;
             int targetSecOpt = plan.optInt("durationSec", 0);
             float speed = (float) plan.optDouble("speed", 1.0);
             if (speed < 0.7f) speed = 0.75f;
@@ -485,6 +488,8 @@ public final class FilmEngine {
             List<Long> segSlots = new ArrayList<>();
             boolean isTimed = script.optBoolean("timed", false);
             boolean aiTimed = useAi && isTimed;
+            final boolean aiTimedFinal = aiTimed;
+            final float aiMaxSpeedFinal = aiMaxSpeed;
             if (segsJson != null) {
                 for (int i = 0; i < segsJson.length(); i++) {
                     JSONObject so = segsJson.optJSONObject(i);
@@ -504,7 +509,8 @@ public final class FilmEngine {
             final long desiredTimelineMs = targetSec * 1000L;
             // AI 精准解说：把 AI 给的画面锚点重新排成顺滑、不抢拍也不大段空窗的解说时间线
             if (aiTimed && !texts.isEmpty()) {
-                smoothAiTimeline(segObjs, texts, starts, ends, desiredTimelineMs, charsPerSec, crossStyle);
+                final String syncFinal = syncMode;
+                smoothAiTimeline(segObjs, texts, starts, ends, desiredTimelineMs, charsPerSec, crossStyle, syncFinal);
             }
             // 逐句确定配音语速与“画面窗口”：
             //  · AI 精准解说：保持用户设定语速一致，不再为了凑时间故意拖慢；只有这句话自然读完会超过下一句画面锚点（或片尾）时才适度加快，
@@ -529,7 +535,7 @@ public final class FilmEngine {
                         float estSec = v.length() / charsPerSec;
                         float slotSec = slotMs / 1000f;
                         if (estSec > slotSec) {
-                            segSpeed = Math.min(1.42f, Math.max(speed, speed * estSec / slotSec * 1.02f));
+                            segSpeed = Math.min(aiMaxSpeed, Math.max(speed, speed * estSec / slotSec * 1.02f));
                         }
                     } else if (en > st) {
                         slotMs = Math.max(700L, en - st);
@@ -580,7 +586,7 @@ public final class FilmEngine {
             if (LocalTts.isNeural(chosenVoice)) {
                 try {
                     emitProgress(2, 42, "正在用「" + LocalTts.displayName(chosenVoice) + "」合成解说配音…");
-                    segs = synthesizeNeural(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
+                    segs = synthesizeNeural(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? aiMaxSpeed : 1.48f, speed, workDir);
                 } catch (Exception e) {
                     if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
                     fallbackReason = "内置配音合成失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage());
@@ -591,7 +597,7 @@ public final class FilmEngine {
             if (LocalTts.isOnline(chosenVoice)) {
                 try {
                     emitProgress(2, 42, "正在联网合成「" + LocalTts.displayName(chosenVoice) + "」在线配音…");
-                    segs = synthesizeOnline(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
+                    segs = synthesizeOnline(chosenVoice, texts, starts, segSpeeds, segSlots, aiTimed ? aiMaxSpeed : 1.48f, speed, workDir);
                 } catch (Exception e) {
                     if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
                     fallbackReason = "在线配音不可用：" + (e.getMessage() == null ? "网络异常" : e.getMessage());
@@ -611,7 +617,7 @@ public final class FilmEngine {
                     } else {
                         emitProgress(2, 43, "正在用手机系统语音合成解说配音…");
                     }
-                    segs = synthesizeSystem(sysTts, texts, starts, segSpeeds, segSlots, aiTimed ? 1.42f : 1.48f, speed, workDir);
+                    segs = synthesizeSystem(sysTts, texts, starts, segSpeeds, segSlots, aiTimed ? aiMaxSpeed : 1.48f, speed, workDir);
                     usedVoice = LocalTts.VOICE_SYSTEM;
                 } catch (Exception e) {
                     if (cancelled || e instanceof VideoApi.CancelledException || e instanceof InterruptedException) throw e;
@@ -676,7 +682,16 @@ public final class FilmEngine {
             }
             final int outW = canvasW;
             final int outH = canvasH;
-            emitProgress(3, 73, "正在渲染画面、字幕与标题卡…");
+            emitProgress(3, 71, "正在识别原片对话字幕位置，让解说文案精准压在原文字幕上…");
+            float capCenterFrac = 0f;
+            try {
+                capCenterFrac = CaptionLocator.detectCenterFrac(source, analyzeDurMs);
+            } catch (Throwable ignored) {}
+            if (capCenterFrac > 0f) {
+                emitProgress(3, 73, "已定位原片台词位置，正在把解说字幕对齐覆盖到原文字幕上…");
+            } else {
+                emitProgress(3, 73, "正在渲染画面、字幕与标题卡…");
+            }
             File videoOnly = new File(workDir, "video_only.mp4");
             VideoComposer.Options opt = new VideoComposer.Options();
             opt.source = source;
@@ -687,6 +702,7 @@ public final class FilmEngine {
             opt.totalMs = narr.totalMs;
             opt.title = title;
             opt.cues = displayCues;
+            opt.captionCenterFrac = capCenterFrac;
             VideoComposer.CancelCheck vcc = new VideoComposer.CancelCheck() {
                 @Override public void check() throws Exception { checkCancelled(); }
             };
@@ -835,18 +851,24 @@ public final class FilmEngine {
 
     // ------------------------------------------------------------------ 配音
 
-    /** 把 AI 给的画面锚点重排成顺滑的解说时间线：同一帧挤在一起的句子均匀摊开、句间不抢拍，避免忽快忽慢和长时间空窗。 */
+    /** 把 AI 给的画面锚点排成顺滑时间线：锚点尽量不挪动；交叉式解说在句间和每 3 句后留出真实停顿，让原声透口气。 */
     private static void smoothAiTimeline(List<JSONObject> objs, List<String> texts, List<Long> starts, List<Long> ends,
-                                         long targetMs, float charsPerSec, boolean crossStyle) {
+                                         long targetMs, float charsPerSec, boolean crossStyle, String syncMode) {
         int n = texts.size();
         if (n == 0 || targetMs < 2000) return;
+        boolean strictMode = "strict".equals(syncMode);
+        boolean accurateMode = "accurate".equals(syncMode);
+        long normalGap = strictMode ? 320L : (accurateMode ? 480L : 600L);
+        long longGap = strictMode ? 1050L : (accurateMode ? 1500L : 1850L);
+        long minNormalGap = strictMode ? 180L : (accurateMode ? 220L : 280L);
+        long minLongGap = strictMode ? 480L : (accurateMode ? 650L : 750L);
+        long maxDrift = strictMode ? 280L : (accurateMode ? 950L : Long.MAX_VALUE);
         double cps = Math.max(2.5, Math.min(9.0, charsPerSec));
         long[] anchor = new long[n];
         for (int i = 0; i < n; i++) {
             long a = starts.get(i) == null ? -1L : starts.get(i);
             anchor[i] = a >= 0 ? a : -1L;
         }
-        // 缺失锚点线性插值
         boolean anyKnown = false;
         for (long a : anchor) if (a >= 0) { anyKnown = true; break; }
         if (!anyKnown) {
@@ -867,7 +889,7 @@ public final class FilmEngine {
             if (i > 0 && a < anchor[i - 1]) a = anchor[i - 1];
             anchor[i] = a;
         }
-        // 1) 同一帧/相邻 1.8 秒内挤着的多句，均匀摊到下一个锚点之前
+        // 同一帧/相邻 1.8 秒内挤着的多句，摊到下一个锚点之前
         long[] spread = new long[n];
         int i = 0;
         while (i < n) {
@@ -880,7 +902,7 @@ public final class FilmEngine {
             for (int m = 0; m < k; m++) spread[i + m] = base + Math.round(span * m / (double) k);
             i = j + 1;
         }
-        // 2) 估算每句自然朗读时长
+        // 自然朗读时长估计
         long[] est = new long[n];
         long totalEst = 0;
         for (int k = 0; k < n; k++) {
@@ -890,53 +912,78 @@ public final class FilmEngine {
             est[k] = e;
             totalEst += e;
         }
-        long cursor = Math.min(spread[0], 900L);
+        long cursor = Math.min(spread[0], 700L);
         if (cursor < 350L) cursor = 350L;
         long limitEnd = targetMs - 350L;
         long avail = Math.max(1000L, limitEnd - cursor);
-        long gap = crossStyle ? 280L : 180L;
+        // 交叉式停顿：普通句间 0.6s，每说完 3 句留 1.8s 给原声/音乐
+        long[] gaps = new long[Math.max(0, n - 1)];
+        long totalGap = 0;
+        for (int k = 0; k + 1 < n; k++) {
+            gaps[k] = crossStyle ? ((k % 3 == 2) ? longGap : normalGap) : 160L;
+            totalGap += gaps[k];
+        }
         double scale = 1.0;
-        if (totalEst + (n - 1) * gap > avail) {
-            gap = 100L;
-            long budget = avail - (n - 1) * gap;
-            scale = budget / (double) Math.max(1, totalEst);
-            if (scale > 1.0) scale = 1.0;
-            if (scale < 0.68) scale = 0.68;
+        if (totalEst + totalGap > avail) {
+            // 先压缩停顿（最多压到每 3 句 750ms、普通 280ms）
+            long budgetGap = Math.max(0L, avail - totalEst);
+            if (totalGap > 0 && budgetGap < totalGap) {
+                double gf = Math.max(0.35, (double) budgetGap / totalGap);
+                totalGap = 0;
+                for (int k = 0; k + 1 < n; k++) {
+                    long base = crossStyle ? ((k % 3 == 2) ? longGap : normalGap) : 160L;
+                    long minG = crossStyle ? ((k % 3 == 2) ? minLongGap : minNormalGap) : 90L;
+                    gaps[k] = Math.max(minG, Math.round(base * gf));
+                    totalGap += gaps[k];
+                }
+            }
+            if (totalEst + totalGap > avail) {
+                double budget = Math.max(1000L, avail - totalGap);
+                scale = Math.max(0.68, Math.min(1.0, budget / (double) Math.max(1, totalEst)));
+            }
         }
         long[] plan = new long[n];
         for (int k = 0; k < n; k++) plan[k] = Math.max(900L, Math.round(est[k] * scale));
         long[] s = new long[n];
         s[0] = cursor;
         for (int k = 1; k < n; k++) {
-            long earliest = s[k - 1] + plan[k - 1] + gap;
-            s[k] = Math.max(spread[k], earliest);
+            long earliest = s[k - 1] + plan[k - 1] + gaps[k - 1];
+            long want = Math.max(spread[k], earliest);
+            // 精准/严格模式：宁可让上一句稍微提速，也不让这句明显偏离画面锚点
+            if (maxDrift != Long.MAX_VALUE && earliest > spread[k] + maxDrift) {
+                want = spread[k] + maxDrift;
+            }
+            if (want < s[k - 1] + 450L) want = s[k - 1] + 450L;
+            s[k] = want;
         }
-        // 3) 超出片尾则从后往前收，保证最后一句也在片尾前说完
         if (s[n - 1] + est[n - 1] > limitEnd) {
             s[n - 1] = Math.max(cursor, Math.min(s[n - 1], limitEnd - est[n - 1]));
             for (int k = n - 2; k >= 0; k--) {
-                s[k] = Math.min(s[k], s[k + 1] - plan[k] - gap);
+                s[k] = Math.min(s[k], s[k + 1] - plan[k] - gaps[k]);
             }
-            if (s[0] < cursor || s[0] + est[0] > s[1]) {
-                // 仍然放不下：放弃锚点，从片头起紧凑均匀铺满
-                long g2 = 80L;
-                long budget = avail - (n - 1) * g2;
-                double sc2 = budget / (double) Math.max(1, totalEst);
-                if (sc2 > 1.0) sc2 = 1.0;
-                if (sc2 < 0.64) sc2 = 0.64;
+            if (s[0] < cursor) {
+                // 仍放不下：忽略锚点，保留紧凑交叉停顿从头铺
+                long tightGapTotal = 0;
+                for (int k = 0; k + 1 < n; k++) {
+                    gaps[k] = crossStyle ? ((k % 3 == 2) ? (strictMode ? 420L : 700L) : (strictMode ? 160L : 220L)) : 80L;
+                    tightGapTotal += gaps[k];
+                }
+                double sc2 = Math.min(1.0, Math.max(0.64, (avail - tightGapTotal) / (double) Math.max(1, totalEst)));
                 for (int k = 0; k < n; k++) plan[k] = Math.max(850L, Math.round(est[k] * sc2));
                 s[0] = cursor;
-                for (int k = 1; k < n; k++) s[k] = s[k - 1] + plan[k - 1] + g2;
+                for (int k = 1; k < n; k++) s[k] = s[k - 1] + plan[k - 1] + gaps[k - 1];
             }
         }
+        long prevStored = -1;
         for (int k = 0; k < n; k++) {
             long st = Math.max(250L, Math.min(targetMs - 400L, s[k]));
             st = Math.round(st / 10.0) * 10L;
-            if (k > 0 && st < s[k - 1] + 600L) st = Math.round((s[k - 1] + 600L) / 10.0) * 10L;
+            if (prevStored >= 0 && st < prevStored + 600L) st = prevStored + 600L;
             long en = st + est[k];
             if (k + 1 < n) en = Math.min(en, Math.max(st + 800L, s[k + 1] - 40L));
             starts.set(k, st);
             ends.set(k, en);
+            prevStored = st;
             JSONObject so = objs.get(k);
             try { so.put("startMs", st); so.put("endMs", en); } catch (Exception ignored) {}
         }

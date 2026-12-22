@@ -31,7 +31,7 @@
   var STAGE_NAMES = ['本地画面分析', '生成解说文案', '合成神经网络配音', '渲染字幕画面', '封装最终成片'];
 
   var state = {
-    settings: { voice: 'melo', style: 'story', layout: 'source', speed: 1, duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
+    settings: { voice: 'melo', style: 'story', layout: 'source', speed: 1, syncMode: 'accurate', duck: true, captionMode: 'narration', crossStyle: true, aiMode: false, aiApiKey: '', aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', aiModel: 'glm-4.6v-flash', hasAiKey: false },
     voices: DEFAULT_VOICES.slice(),
     history: [],
     clip: null,
@@ -125,6 +125,7 @@
       style: STYLES[s.style] ? s.style : 'story',
       layout: (s.layout === 'landscape' || s.layout === 'vertical') ? s.layout : 'source',
       speed: Number(s.speed) > 0 ? Number(s.speed) : 1,
+      syncMode: (s.syncMode === 'standard' || s.syncMode === 'strict') ? s.syncMode : 'accurate',
       duck: s.duck !== false,
       captionMode: (s.captionMode === 'none' || s.captionMode === 'source') ? s.captionMode : 'narration',
       crossStyle: s.crossStyle !== false,
@@ -277,7 +278,7 @@
   function persistSettings(silent) {
     var payload = {
       voice: cur().voice, style: cur().style, layout: cur().layout,
-      speed: cur().speed, duck: cur().duck,
+      speed: cur().speed, syncMode: cur().syncMode, duck: cur().duck,
       captionMode: cur().captionMode, crossStyle: cur().crossStyle,
       aiMode: cur().aiMode, aiApiKey: cur().aiApiKey, aiBaseUrl: cur().aiBaseUrl, aiModel: cur().aiModel
     };
@@ -420,6 +421,8 @@
     for (var i = 0; i < ls.length; i++) ls[i].classList.toggle('active', ls[i].dataset.layout === cur().layout);
     var ss = $('speedSeg').querySelectorAll('button');
     for (var j = 0; j < ss.length; j++) ss[j].classList.toggle('active', Math.abs(Number(ss[j].dataset.speed) - cur().speed) < 0.01);
+    var sy = $('syncSeg') ? $('syncSeg').querySelectorAll('button') : [];
+    for (var sj = 0; sj < sy.length; sj++) sy[sj].classList.toggle('active', sy[sj].dataset.sync === cur().syncMode);
     $('duckSwitch').classList.toggle('on', cur().duck);
     $('duckSwitch').setAttribute('aria-checked', cur().duck ? 'true' : 'false');
     var cs = $('captionSeg') ? $('captionSeg').querySelectorAll('button') : [];
@@ -1065,6 +1068,7 @@
       durationSec: state.durationSec,
       layout: cur().layout,
       speed: cur().speed,
+      syncMode: cur().syncMode,
       voice: cur().voice,
       duckPct: cur().duck ? 20 : 0,
       captionMode: cur().captionMode,
@@ -1406,6 +1410,15 @@
       state.settings.layout = (b.dataset.layout === 'landscape' || b.dataset.layout === 'vertical') ? b.dataset.layout : 'source';
       renderOptionSegs();
       renderHero();
+      renderCTA();
+      schedulePersist();
+    });
+    $('syncSeg').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('button') : null;
+      if (!b) return;
+      var v = b.dataset.sync;
+      state.settings.syncMode = (v === 'standard' || v === 'strict') ? v : 'accurate';
+      renderOptionSegs();
       renderCTA();
       schedulePersist();
     });
