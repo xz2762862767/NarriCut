@@ -22,9 +22,15 @@ public final class CaptionLocator {
         float weight;
     }
 
-    /** 检测不到时返回 0（调用方使用默认位置）。 */
-    public static float detectCenterFrac(File video, long durMs) {
-        if (video == null || !video.exists()) return 0f;
+    public static final class BandInfo {
+        public float center; // 原片字幕纵向中心比例 0..1，0 表示未检测到
+        public float height; // 原片字幕文字带高度比例
+    }
+
+    /** 检测不到时 center=0（调用方使用默认位置）。 */
+    public static BandInfo detectBand(File video, long durMs) {
+        BandInfo out = new BandInfo();
+        if (video == null || !video.exists()) return out;
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         List<float[]> cands = new ArrayList<>(); // {center, height, weight, frameIndex}
         int valid = 0;
@@ -37,9 +43,9 @@ public final class CaptionLocator {
                     if (d != null) dur = Long.parseLong(d.trim());
                 } catch (Throwable ignored) {}
             }
-            if (dur <= 0) return 0f;
+            if (dur <= 0) return out;
             final int samples = 14;
-            final float minCenter = 0.56f, maxCenter = 0.975f;
+            final float minCenter = 0.58f, maxCenter = 0.985f;
             for (int fi = 0; fi < samples; fi++) {
                 long tMs = Math.round(dur * (0.08 + 0.84 * fi / (double) (samples - 1)));
                 Bitmap bmp = null;
@@ -62,47 +68,68 @@ public final class CaptionLocator {
                 }
             }
         } catch (Throwable ignored) {
-            return 0f;
+            return out;
         } finally {
             try { mmr.release(); } catch (Throwable ignored) {}
         }
-        if (valid < 2 || cands.isEmpty()) return 0f;
+        if (valid < 2 || cands.isEmpty()) return out;
 
-        // 按纵向位置聚类：要求同一位置在多帧里持续出现；位置接近时优先取更靠下的那一行（原片对话字幕）
-        float bestCenter = 0f, bestSupport = 0f, bestWeight = 0f;
+        // 按纵向位置聚类：要求同一位置在多帧里持续出现；支持度接近时优先取最靠下的原片对白行
+        java.util.List<float[]> clusters = new java.util.ArrayList<>(); // {center, support, weight}
         for (float[] c : cands) {
+            boolean exists = false;
+            for (float[] cl : clusters) if (Math.abs(cl[0] - c[0]) <= 0.03f) { exists = true; break; }
+            if (exists) continue;
             Set<Integer> frames = new HashSet<>();
-            float weightSum = 0f;
+            float weightSum = 0f, centerSum = 0f;
             for (float[] o : cands) {
-                if (Math.abs(o[0] - c[0]) <= 0.028f) {
+                if (Math.abs(o[0] - c[0]) <= 0.03f) {
                     frames.add((int) o[3]);
                     weightSum += o[2];
+                    centerSum += o[0] * Math.max(0.1f, o[2]);
                 }
             }
             float support = frames.size();
             if (support < Math.max(2, Math.round(valid * 0.28f))) continue;
-            boolean better = support > bestSupport + 0.5f
-                    || (Math.abs(support - bestSupport) <= 0.5f && (weightSum > bestWeight * 1.08f || (weightSum >= bestWeight * 0.92f && c[0] > bestCenter)));
-            if (better) {
-                bestSupport = support;
-                bestCenter = c[0];
-                bestWeight = weightSum;
+            float center = weightSum > 1e-5f ? centerSum / weightSum : c[0];
+            clusters.add(new float[]{center, support, weightSum});
+        }
+        if (clusters.isEmpty()) return out;
+        float maxSupport = 0f;
+        for (float[] cl : clusters) if (cl[1] > maxSupport) maxSupport = cl[1];
+        float bestCenter = 0f;
+        float bestCenterScore = -1f;
+        for (float[] cl : clusters) {
+            if (cl[1] < maxSupport - 1.2f) continue;
+            if (cl[0] > bestCenterScore) {
+                bestCenterScore = cl[0];
+                bestCenter = cl[0];
             }
         }
-        if (bestSupport <= 0f) return 0f;
-
-        // 对获胜簇做加权平均
-        double sw = 0, sy = 0;
+        // 对获胜簇做加权平均（位置 + 高度）
+        double sw = 0, sy = 0, sh = 0;
         for (float[] o : cands) {
-            if (Math.abs(o[0] - bestCenter) <= 0.032f && o[0] >= 0.55f) {
+            if (Math.abs(o[0] - bestCenter) <= 0.032f && o[0] >= 0.57f) {
                 float w = Math.max(0.1f, o[2]);
                 sw += w;
                 sy += w * o[0];
+                sh += w * o[1];
             }
         }
         float res = sw > 0 ? (float) (sy / sw) : bestCenter;
-        if (res < 0.55f || res > 0.975f) return 0f;
-        return res;
+        float hgt = sw > 0 ? (float) (sh / sw) : 0.06f;
+        if (res < 0.57f || res > 0.985f) return out;
+        if (hgt < 0.025f) hgt = 0.025f;
+        if (hgt > 0.12f) hgt = 0.12f;
+        out.center = res;
+        out.height = hgt;
+        return out;
+    }
+
+    /** 兼容旧调用：只返回中心比例，检测不到返回 0。 */
+    public static float detectCenterFrac(File video, long durMs) {
+        BandInfo bi = detectBand(video, durMs);
+        return bi == null ? 0f : bi.center;
     }
 
     private static List<Band> findBands(Bitmap src) {

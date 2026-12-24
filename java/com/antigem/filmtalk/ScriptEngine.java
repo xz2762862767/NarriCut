@@ -585,9 +585,9 @@ public final class ScriptEngine {
         if (frames == null || frames.isEmpty()) throw new Exception("没有可用的视频画面帧");
         if (!STYLES.containsKey(styleKey)) styleKey = STYLE_SUSPENSE;
         int n = frames.size();
-        // 留出约 30% 的原声呼吸空间：解说不要铺满全片，交叉式才有停顿、不乱赶
-        int wantSegs = Math.max(4, Math.min(34, Math.round(targetSeconds / 6.8f)));
-        int totalChars = Math.max(44, Math.min(1000, Math.round(targetSeconds * 3.0f)));
+        // 正常完整覆盖全片：旁白播放时会自动压低原声，不需要为了留原声而少写解说
+        int wantSegs = Math.max(4, Math.min(36, Math.round(targetSeconds / 6.3f)));
+        int totalChars = Math.max(48, Math.min(1100, Math.round(targetSeconds * 3.4f)));
         int outTokens = Math.max(1400, Math.min(3800, wantSegs * 75 + 300));
         boolean zhipu = st.aiBaseUrl != null && st.aiBaseUrl.contains("bigmodel.cn");
         JSONObject body = new JSONObject();
@@ -630,7 +630,7 @@ public final class ScriptEngine {
         if (transcript != null && !transcript.trim().isEmpty()) {
             String tr = transcript.trim();
             if (tr.length() > 1600) tr = tr.substring(0, 1600);
-            p.append("【原声台词参考（机器识别，可能有错字；只用于帮你判断人物、剧情、前因后果和设定，绝对不要照念，也不要提“台词/字幕/识别”）】\n").append(tr).append("\n");
+            p.append("【原声台词参考（机器识别，可能有错字；只用于理解人物关系、剧情和设定；台词已经说过的信息/结论/句子绝对不要照念、换词复述或改写成解说句，直接跳过或只补背后的原因、潜台词和反应；也不要提“台词/字幕/识别”）】\n").append(tr).append("\n");
         }
         p.append("【目标时长】约 ").append(targetSeconds).append(" 秒，总字数约 ").append(totalChars).append(" 字。\n");
         p.append("【写作要求】\n");
@@ -653,10 +653,10 @@ public final class ScriptEngine {
         p.append("  事实对照——正确：镜头一转，山洞前站着一对年轻男女，正举着手机拍照，刚才的僵尸和道长都没了踪影。\n");
         p.append("- 像抖音清晰解说那样说话：每段 16~32 字、最多 34 字，一到两句完整的话，主谓宾清楚，用常见直白的词；不要油滑口头禅（好家伙/贼快/纸片人/这哥们儿/跟……似的），不要文绉绉的烂比喻（枯骨般/宛如/仿佛/似乎/好像），不要半截话或单独成段的纯感叹（如“就在这节骨眼上。”“更离谱的是。”“竟然变成了惊恐！”）。\n");
         p.append("- 禁止重复和车轱辘话：同一句感慨/反问/吐槽全片最多出现一次；相邻两段不要换词重复同一个意思，每段都要带出新信息、新判断或新进展。\n");
-        p.append("- 严禁照读/引用画面字幕和原声台词：不要写“某某沉声道/朗声道/开口道/说道：……”这类引语，也不要复述原句；谈话内容用自己的话概括成分析和叙述。画面里的字幕、文字、水印、弹幕、logo、台标、片名一律忽略。\n");
+        p.append("- 交叉式解说：成片播放你的解说时会自动压低原声，所以该讲解的地方都要讲完整，不要为了留原声而少写、留空或跳过；同时仍然严禁照读、引用、复述或换词重复台词内容，不要写“某某说道/沉声道……”这类引语，把台词作为背景；原片台词已经说过的信息/结论不要再重复，直接跳过或只补背后的潜台词、伏笔、背景、局势和人物心理分析。画面里的字幕、文字、水印、弹幕、logo、台标、片名一律忽略。\n");
         p.append("- 禁止空洞套话：“仿佛是某个……”“气氛紧张到了极点”“战火一触即发”“遮天蔽日”“埋下了……的种子”“商讨着应对之策”“身份各异”等一概不要；也不要写“画面中/镜头里/这张图/我们来看看”。\n");
         p.append("- 时间和画面依据：每段带 at，at 直接照抄这句解说对应画面帧标注的整数秒（该帧标注“约第 N 秒”就写 N，可 ±1 秒微调），按时间递增，相邻至少间隔 4 秒；一句只对应它 at 的那一帧画面，不要跨帧乱配。只讲 at 附近画面与原声能支撑的内容，不提前剧透后面的画面；可以结合前面的信息做呼应和对比。\n");
-        p.append("- segments 写 ").append(Math.max(3, wantSegs - 1)).append("~").append(wantSegs + 1).append(" 段，每段 16~30 字；**每帧最多写 1 段**，只挑有信息量的帧写，不必每帧都写，相邻 at 至少间隔 4 秒（留出原声喘息的空档）。覆盖视频从开头到结尾，长视频按帧数写足；标点以逗号句号为主，少用破折号和感叹号。\n");
+        p.append("- segments 写 ").append(Math.max(3, wantSegs - 1)).append("~").append(wantSegs + 1).append(" 段，每段 16~30 字；每帧最多写 1 段，相邻 at 至少间隔 4 秒，从开头到结尾完整覆盖全片，不要漏掉高潮或结尾；标点以逗号句号为主，少用破折号和感叹号。\n");
         p.append("- title 不超过 16 字，像爆款解说标题，有悬念或反差但不夸张造假；summary 一句话概括；screen 简述对应画面。\n");
         p.append("【输出】只输出最终 JSON，不要任何计划、说明、步骤、标签或思考过程：{\"title\":\"标题\",\"summary\":\"概括\",\"segments\":[{\"at\":0,\"voice\":\"解说词\",\"screen\":\"画面\"}]}");
         JSONObject ft = new JSONObject();
@@ -878,6 +878,10 @@ public final class ScriptEngine {
         }
         // 去掉换汤不换药的重复段/重复小句（例如连续两段都写“人还能凭空消失了？”）
         cleanSegs = dedupeAiSegments(cleanSegs);
+        // 去掉复述原声台词的解说句：原片台词已经说过的内容，解说不要再念一遍/换词重复
+        if (transcript != null && !transcript.trim().isEmpty()) {
+            cleanSegs = dropDialogueRepeats(cleanSegs, transcript);
+        }
         all.setLength(0);
         for (int i = 0; i < cleanSegs.length(); i++) {
             JSONObject c = cleanSegs.optJSONObject(i);
@@ -988,6 +992,36 @@ public final class ScriptEngine {
             } catch (Exception ignored) {}
         }
         return out;
+    }
+
+    /** 过滤掉与原片台词高度相似/换词复述的解说句（台词已经说过的内容交给原声，不重复念）。 */
+    private static JSONArray dropDialogueRepeats(JSONArray segs, String transcript) {
+        if (segs == null || transcript == null) return segs;
+        java.util.List<String> orig = new java.util.ArrayList<>();
+        String[] tokens = transcript.split("\\s+(?=\\d+s:)");
+        for (String tk : tokens) {
+            if (tk == null) continue;
+            String x = tk.replaceFirst("^\\d+s:\\s*", "").trim();
+            String nx = normForDup(x);
+            if (nx.length() >= 5) orig.add(nx);
+        }
+        if (orig.isEmpty()) return segs;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < segs.length(); i++) {
+            JSONObject so = segs.optJSONObject(i);
+            if (so == null) continue;
+            String nv = normForDup(so.optString("voice", ""));
+            boolean rep = false;
+            for (String o : orig) {
+                if (simBigram(nv, o) >= 0.52) { rep = true; break; }
+                if (o.length() >= 6 && nv.contains(o.substring(0, 6))) { rep = true; break; }
+                if (nv.length() >= 6 && o.contains(nv.substring(0, 6))) { rep = true; break; }
+            }
+            if (!rep) out.put(so);
+        }
+        // 避免误杀过多：至少保留一半以上解说句，否则退回原列表
+        if (out.length() >= Math.max(2, segs.length() / 2)) return out;
+        return segs;
     }
 
     /** 当模型没按 JSON 返回、而是直接给了文字叙事时，本地挑出真正能配音的中文解说句；挑不到返回 null。 */

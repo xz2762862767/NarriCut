@@ -66,6 +66,7 @@ public final class VideoComposer {
         public String title;
         public List<AudioMixer.Cue> cues;
         public float captionCenterFrac; // >0 表示已检测到原片对话字幕的纵向中心比例（0..1），解说字幕压到同一位置
+        public float captionBandHeightFrac; // 原片对话字幕文字带在源画面里的高度比例
     }
 
     // ------------------------------------------------------------ GL 工具
@@ -286,6 +287,7 @@ public final class VideoComposer {
         final float u;
         final List<AudioMixer.Cue> cues;
         final float captionCenterFrac;
+        final float captionBandHeightFrac;
         Bitmap overlayBmp, titleBmp;
         Canvas overlayCanvas, titleCanvas;
         int overlayTex = -1, titleTex = -1;
@@ -293,19 +295,21 @@ public final class VideoComposer {
         TextPaint subFill, subStroke;
         int maxSubW;
 
-        Overlay(int W, int H, boolean vertical, List<AudioMixer.Cue> cues, String title, float captionCenterFrac) {
+        Overlay(int W, int H, boolean vertical, List<AudioMixer.Cue> cues, String title,
+                float captionCenterFrac, float captionBandHeightFrac) {
             this.W = W;
             this.H = H;
             this.vertical = vertical;
             this.u = Math.min(W, H) / 1080f;
             this.cues = cues;
             this.captionCenterFrac = captionCenterFrac;
+            this.captionBandHeightFrac = captionBandHeightFrac;
             overlayBmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             titleBmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             overlayCanvas = new Canvas(overlayBmp);
             titleCanvas = new Canvas(titleBmp);
             maxSubW = (int) (W * (vertical ? 0.86f : 0.84f));
-            float subSize = (vertical ? 84f : 66f) * u;
+            float subSize = (vertical ? 54f : 42f) * u;
             // 解说字幕：抖音参考同款大号粗体白字 + 黑色描边/落影 + 透明白光柔光背景，无标点，干净醒目
             Typeface boldSans;
             try {
@@ -322,7 +326,7 @@ public final class VideoComposer {
             subFill.setShadowLayer(8f * u, 0f, 2.5f * u, 0xCC000000);
             subStroke = new TextPaint(subFill);
             subStroke.setStyle(Paint.Style.STROKE);
-            subStroke.setStrokeWidth(9f * u);
+            subStroke.setStrokeWidth(6f * u);
             subStroke.setStrokeJoin(Paint.Join.ROUND);
             subStroke.setStrokeCap(Paint.Cap.ROUND);
             subStroke.setColor(0xFF101010);
@@ -371,10 +375,29 @@ public final class VideoComposer {
                     .build();
         }
 
+        /** 透明径向渐变阴影：中心较深可遮住原片字幕，四周羽化透明，不出现黑色矩形块。 */
+        private void drawShadowBlob(float centerX, float centerY, float rx, float ry) {
+            try {
+                overlayCanvas.save();
+                overlayCanvas.scale(1f, ry / rx, centerX, centerY);
+                Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+                shadow.setShader(new RadialGradient(centerX, centerY, rx,
+                        new int[]{0xE8000000, 0xDC000000, 0x90000000, 0x00000000},
+                        new float[]{0.0f, 0.66f, 0.84f, 1.0f}, Shader.TileMode.CLAMP));
+                overlayCanvas.drawCircle(centerX, centerY, rx, shadow);
+                overlayCanvas.restore();
+            } catch (Throwable ignored) {
+                Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
+                dark.setColor(0x99000000);
+                overlayCanvas.drawOval(new RectF(centerX - rx, centerY - ry, centerX + rx, centerY + ry), dark);
+            }
+        }
+
         void updateCue(int idx) {
             if (idx == currentCue) return;
             currentCue = idx;
             drawBase(overlayCanvas);
+            boolean drewText = false;
             if (idx >= 0 && idx < cues.size()) {
                 String text = cues.get(idx).text;
                 if (text != null && !text.isEmpty()) {
@@ -384,58 +407,57 @@ public final class VideoComposer {
                     line = line.replaceAll("\\s+", " ").trim();
                     if (!line.isEmpty()) {
                         float centerX = W / 2f;
-                        float baseSize = (vertical ? 84f : 66f) * u;
-                        float safeW = W - 64f * u;
+                        // 所有画幅统一按画面宽度 4.5% 作为解说字号（1080 宽竖屏 = 49px），跟原片大小/9:16/16:9 视觉大小一致
+                        float baseSize = W * 0.045f;
+                        float k = baseSize / 54f; // 其余描边/阴影/柔光也按字号等比缩放
+                        float safeW = W - 72f * k;
                         subFill.setTextAlign(Paint.Align.CENTER);
                         subStroke.setTextAlign(Paint.Align.CENTER);
                         subFill.setTextSize(baseSize);
                         subStroke.setTextSize(baseSize);
+                        subStroke.setStrokeWidth(6f * k);
+                        subFill.setShadowLayer(8f * k, 0f, 2.5f * k, 0xCC000000);
                         float textW = subFill.measureText(line);
                         if (textW > safeW) {
                             float ns = baseSize * safeW / textW;
+                            float nk = ns / 54f;
                             subFill.setTextSize(ns);
                             subStroke.setTextSize(ns);
+                            subStroke.setStrokeWidth(6f * nk);
+                            subFill.setShadowLayer(8f * nk, 0f, 2.5f * nk, 0xCC000000);
+                            k = nk;
                             textW = subFill.measureText(line);
                         }
                         Paint.FontMetrics fm = subFill.getFontMetrics();
                         // 精准对齐原片对话字幕：检测到原文字幕位置时，让解说文案中心正好压在原文字幕中心上
-                        float centerFrac = (captionCenterFrac > 0.55f && captionCenterFrac < 0.975f) ? captionCenterFrac : 0.893f;
+                        // captionCenterFrac 已由合成器换算成成片画布内的纵向比例（竖屏+横屏片源时可能落在 0.3~0.6 的中间横带里）
+                        float centerFrac = (captionCenterFrac > 0.03f && captionCenterFrac < 0.985f) ? captionCenterFrac : 0.91f;
                         float centerY = H * centerFrac;
                         float baseline = centerY - (fm.ascent + fm.descent) / 2f;
-                        float topLimit = 18f * u - fm.ascent;
-                        float bottomLimit = H - 16f * u - fm.descent;
+                        float topLimit = 18f * k - fm.ascent;
+                        float bottomLimit = H - 16f * k - fm.descent;
                         if (baseline > bottomLimit) baseline = bottomLimit;
                         if (baseline < topLimit) baseline = topLimit;
-                        // 透明白光阴影背景：宽幅半透明暗影柔带盖住原片文字，文字周围再叠一层白色柔光，最后画粗体白字
-                        float gx = 46f * u, gy = 22f * u;
+                        // 透明渐变阴影：不用黑色矩形硬底，改用大范围径向渐变的半透明暗影（中心较深可盖住原片文字，四周自然羽化消失）
+                        float gx = 30f * k, gy = 14f * k;
                         float left = centerX - textW / 2f - gx;
                         float right = centerX + textW / 2f + gx;
                         float top = baseline + fm.ascent - gy;
                         float bottom = baseline + fm.descent + gy;
-                        float bandHalfW = Math.max(textW / 2f + 46f * u, W * (vertical ? 0.42f : 0.44f));
-                        float bandLeft = centerX - bandHalfW;
-                        float bandRight = centerX + bandHalfW;
-                        float bandHalfH = Math.max((fm.descent - fm.ascent) / 2f + 22f * u, H * 0.052f);
-                        float bandTop = Math.max(4f * u, centerY - bandHalfH);
-                        float bandBottom = Math.min(H - 6f * u, centerY + bandHalfH);
+                        float rx = Math.max(textW / 2f + 85f * k, W * 0.46f);
+                        float srcBandHalf = H * Math.max(0f, captionBandHeightFrac) * 0.5f;
+                        float ry = Math.max((fm.descent - fm.ascent) / 2f + 42f * k, srcBandHalf + 42f * k);
+                        ry = Math.max(ry, H * 0.036f);
+                        rx = Math.max(rx, ry * 1.7f);
+                        drewText = true;
+                        drawShadowBlob(centerX, centerY, rx, ry);
                         try {
-                            Paint softShadow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                            softShadow.setColor(0x9C000000);
-                            softShadow.setMaskFilter(new BlurMaskFilter(16f * u, BlurMaskFilter.Blur.NORMAL));
-                            overlayCanvas.drawRoundRect(new RectF(bandLeft, bandTop, bandRight, bandBottom), 28f * u, 28f * u, softShadow);
+                            // 文字周围透明白光柔光，让阴影过渡更柔和，不像黑块
                             Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                            glow.setColor(0x3CFFFFFF);
-                            glow.setMaskFilter(new BlurMaskFilter(20f * u, BlurMaskFilter.Blur.NORMAL));
-                            overlayCanvas.drawRoundRect(new RectF(left + 10f * u, top + 8f * u, right - 10f * u, bottom - 8f * u), 26f * u, 26f * u, glow);
-                        } catch (Throwable ignored) {
-                            // 个别设备不支持 BlurMaskFilter 时退化为一层半透明暗底 + 淡白柔光，仍能压住原片文字
-                            Paint dark = new Paint(Paint.ANTI_ALIAS_FLAG);
-                            dark.setColor(0x99000000);
-                            overlayCanvas.drawRoundRect(new RectF(bandLeft, bandTop, bandRight, bandBottom), 26f * u, 26f * u, dark);
-                            Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
-                            glow.setColor(0x1FFFFFFF);
-                            overlayCanvas.drawRoundRect(new RectF(left, top, right, bottom), 28f * u, 28f * u, glow);
-                        }
+                            glow.setColor(0x30FFFFFF);
+                            glow.setMaskFilter(new BlurMaskFilter(18f * k, BlurMaskFilter.Blur.NORMAL));
+                            overlayCanvas.drawRoundRect(new RectF(left, top, right, bottom), 24f * u, 24f * u, glow);
+                        } catch (Throwable ignored) {}
                         overlayCanvas.drawText(line, centerX, baseline, subStroke);
                         overlayCanvas.drawText(line, centerX, baseline, subFill);
                     }
@@ -651,7 +673,6 @@ public final class VideoComposer {
             dec.configure(fmt, decoderSurface, null, 0);
             dec.start();
 
-            overlay = new Overlay(W, H, o.vertical, o.cues, o.title, o.captionCenterFrac);
             float[] stMatrix = new float[16];
 
             // 画布与源视频比例一致（如「跟原片大小」）时铺满画面、不偏移不裁切；其它画幅才按竖屏上移/横屏居中适配
@@ -662,6 +683,26 @@ public final class VideoComposer {
             boolean aspectMatch = Math.abs(srcAspect - outAspect) / Math.max(0.01f, srcAspect) < 0.015f;
             float mainCy = aspectMatch ? 0.0f : (o.vertical ? 0.10f : 0.0f);
             Quad mainQuad = makeExternalQuad(W, H, rawW, rawH, rotation, aspectMatch, mainCy);
+            // 原片画面在成片画布中的实际显示区域：把原文字幕在源画面里的纵向位置换算成画布坐标，
+            // 竖屏 9:16 强制输出横屏片源时，解说字幕也会压在画面里的原文字幕上，而不是掉到下方黑边里
+            float capSrcFrac = (o.captionCenterFrac > 0.58f && o.captionCenterFrac < 0.985f) ? o.captionCenterFrac : 0.925f;
+            float capSrcHeight = (o.captionBandHeightFrac > 0.02f && o.captionBandHeightFrac < 0.14f) ? o.captionBandHeightFrac : 0.07f;
+            float dispPxH;
+            if (aspectMatch) {
+                dispPxH = H;
+            } else if (srcAspect > outAspect) {
+                dispPxH = W / srcAspect;
+            } else {
+                dispPxH = H;
+            }
+            float rectCenterPxY = H / 2f - mainCy * (H / 2f);
+            float rectTop = rectCenterPxY - dispPxH / 2f;
+            float capCanvasFrac = (rectTop + dispPxH * capSrcFrac) / Math.max(1f, H);
+            if (capCanvasFrac < 0.04f) capCanvasFrac = 0.04f;
+            if (capCanvasFrac > 0.975f) capCanvasFrac = 0.975f;
+            // 原片文字带映射到画布后的高度：用于把暗影盖板做得足够高，完全盖住原文字幕
+            float capCanvasHeightFrac = (dispPxH * capSrcHeight) / Math.max(1f, H);
+            overlay = new Overlay(W, H, o.vertical, o.cues, o.title, capCanvasFrac, capCanvasHeightFrac);
             Quad fullBitmap = fullBitmapQuad();
             int barHpx = Math.max(5, Math.round((o.vertical ? 7f : 6f) * Math.min(W, H) / 1080f));
             float barY0 = -1f;

@@ -507,10 +507,11 @@ public final class FilmEngine {
                 }
             }
             final long desiredTimelineMs = targetSec * 1000L;
-            // AI 精准解说：把 AI 给的画面锚点重新排成顺滑、不抢拍也不大段空窗的解说时间线
+            // AI 精准解说：所有解说句都保留并按画面锚点顺滑排布；旁白播放时动态压低原声，留白处原声回弹，
+            // 不再像之前那样为了“穿插”丢弃解说句或让原声占掉大段解说内容。
+            // 把 AI 画面锚点排成顺滑时间线（保留全部解说句；交叉式只体现为句间/每 3 句的原声停顿和压原声）
             if (aiTimed && !texts.isEmpty()) {
-                final String syncFinal = syncMode;
-                smoothAiTimeline(segObjs, texts, starts, ends, desiredTimelineMs, charsPerSec, crossStyle, syncFinal);
+                smoothAiTimeline(segObjs, texts, starts, ends, desiredTimelineMs, charsPerSec, crossStyle, syncMode);
             }
             // 逐句确定配音语速与“画面窗口”：
             //  · AI 精准解说：保持用户设定语速一致，不再为了凑时间故意拖慢；只有这句话自然读完会超过下一句画面锚点（或片尾）时才适度加快，
@@ -531,7 +532,7 @@ public final class FilmEngine {
                             if (s2 > st) { nextStart = s2; break; }
                         }
                         long boundary = nextStart != Long.MAX_VALUE ? Math.min(nextStart, desiredTimelineMs) : desiredTimelineMs;
-                        slotMs = Math.max(800L, boundary - st - 220L);
+                        slotMs = Math.max(650L, boundary - st - 200L);
                         float estSec = v.length() / charsPerSec;
                         float slotSec = slotMs / 1000f;
                         if (estSec > slotSec) {
@@ -643,9 +644,9 @@ public final class FilmEngine {
                 // AI 精准解说 / 原声文案都带时间戳：每句旁白按它对应的原视频时间点落位，画面说到哪、解说就同步到哪
                 narr = AudioMixer.buildNarrationTimed(segs, vertical, desiredMs);
                 // 原声文案模式里原声有同一段台词，压低到 10% 以内做环境底，避免“双声道叠字/回音”；
-                // AI 模式把原声压到 ≤20%，保证解说清晰明亮、不被原片盖住
+                // AI 模式：保留原声氛围开启时，解说时原声压到约 10%，停顿处回弹到 45%（适当压低但不抢旁白）
                 if (timedMode && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 10);
-                if (aiTimed && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 20);
+                if (aiTimed && effectiveDuck > 0) effectiveDuck = Math.min(effectiveDuck, 10);
                 emitProgress(3, 69, useAi ? "正在把 AI 解说按对应画面的时间点对齐配音与画面…" : "正在按原视频时间轴对齐配音与画面…");
             } else {
                 // 交叉式解说：段间留白 2.2 秒（原声恢复），普通模式维持 160ms
@@ -668,7 +669,8 @@ public final class FilmEngine {
                 @Override public boolean isCancelled() { return cancelled; }
             };
             File audioFile = new File(workDir, "audio.m4a");
-            AudioMixer.mixToM4a(source, narr.stereo, effectiveDuck, audioFile, ac, dynamicDuck);
+            int restorePct = aiTimed ? 45 : 82;
+            AudioMixer.mixToM4a(source, narr.stereo, effectiveDuck, audioFile, ac, dynamicDuck, restorePct);
             checkCancelled();
 
             int canvasW, canvasH;
@@ -684,8 +686,13 @@ public final class FilmEngine {
             final int outH = canvasH;
             emitProgress(3, 71, "正在识别原片对话字幕位置，让解说文案精准压在原文字幕上…");
             float capCenterFrac = 0f;
+            float capBandHeightFrac = 0f;
             try {
-                capCenterFrac = CaptionLocator.detectCenterFrac(source, analyzeDurMs);
+                CaptionLocator.BandInfo bi = CaptionLocator.detectBand(source, analyzeDurMs);
+                if (bi != null) {
+                    capCenterFrac = bi.center;
+                    capBandHeightFrac = bi.height;
+                }
             } catch (Throwable ignored) {}
             if (capCenterFrac > 0f) {
                 emitProgress(3, 73, "已定位原片台词位置，正在把解说字幕对齐覆盖到原文字幕上…");
@@ -703,6 +710,7 @@ public final class FilmEngine {
             opt.title = title;
             opt.cues = displayCues;
             opt.captionCenterFrac = capCenterFrac;
+            opt.captionBandHeightFrac = capBandHeightFrac;
             VideoComposer.CancelCheck vcc = new VideoComposer.CancelCheck() {
                 @Override public void check() throws Exception { checkCancelled(); }
             };
@@ -815,7 +823,7 @@ public final class FilmEngine {
     private static List<AudioMixer.Cue> buildSourceCues(List<SpeechExtractor.Segment> segs, boolean vertical) {
         List<AudioMixer.Cue> cues = new ArrayList<>();
         if (segs == null) return cues;
-        int maxChars = vertical ? 10 : 16;
+        int maxChars = 13;
         for (SpeechExtractor.Segment sg : segs) {
             if (sg == null || sg.text == null || sg.text.trim().isEmpty()) continue;
             String text = sg.text.trim();
@@ -850,6 +858,157 @@ public final class FilmEngine {
     }
 
     // ------------------------------------------------------------------ 配音
+
+    private static final class DialogueBlock {
+        long start, end;
+        String text;
+        int han;
+    }
+
+    /** 按中文/字母数字统计有效字符数，过滤纯叹词/噪声。 */
+    private static int meaningfulChars(String s) {
+        if (s == null) return 0;
+        String t = s.trim().replaceAll("[，。！？、；：,.!?;:\\s…—\\-\"'“”‘’（）()【】\\[\\]]", "");
+        if (t.matches("^(啊+|嗯+|哦+|噢+|哈+|喂+|哎+|唉+|呀+|吧+|呢+|好+|好的|对|是的|什么|怎么了|救命|不要|谢谢)+$")) return 0;
+        return t.length();
+    }
+
+    /**
+     * 交叉式解说时间线：挑出有价值的关键原声台词块，让它们原声播放（旁白静音），
+     * 台词结束停顿后再安排解说；大片密集对白/高潮处减少解说，把声音留给原片。
+     * 成功返回 true 并已按保留句重排 texts/starts/ends/segObjs；放不下时返回 false 走普通时间线。
+     */
+    private static boolean scheduleCrossDialogue(List<JSONObject> segObjs, List<String> texts, List<Long> starts, List<Long> ends,
+                                                 List<SpeechExtractor.Segment> dialogue, long targetMs, float charsPerSec) {
+        if (dialogue == null || dialogue.isEmpty() || texts.isEmpty()) return false;
+        double cps = Math.max(2.5, Math.min(9.0, charsPerSec));
+        // 1) 把相邻的原声台词合并成台词块（句间空隙 < 380ms 视为同一句）
+        List<SpeechExtractor.Segment> sorted = new ArrayList<>();
+        for (SpeechExtractor.Segment sg : dialogue) {
+            if (sg != null && sg.text != null && !sg.text.trim().isEmpty() && sg.endMs > sg.startMs) sorted.add(sg);
+        }
+        java.util.Collections.sort(sorted, new java.util.Comparator<SpeechExtractor.Segment>() {
+            @Override public int compare(SpeechExtractor.Segment a, SpeechExtractor.Segment b) { return Long.compare(a.startMs, b.startMs); }
+        });
+        List<DialogueBlock> blocks = new ArrayList<>();
+        for (SpeechExtractor.Segment sg : sorted) {
+            long st = Math.max(0L, sg.startMs), en = Math.min(targetMs, Math.max(sg.endMs, sg.startMs + 250L));
+            if (st >= targetMs - 300) continue;
+            if (!blocks.isEmpty()) {
+                DialogueBlock last = blocks.get(blocks.size() - 1);
+                if (st - last.end < 380L && en - last.start <= 9500L) {
+                    last.end = Math.max(last.end, en);
+                    last.text = last.text + " " + sg.text.trim();
+                    last.han = meaningfulChars(last.text);
+                    continue;
+                }
+            }
+            DialogueBlock b = new DialogueBlock();
+            b.start = st; b.end = en; b.text = sg.text.trim(); b.han = meaningfulChars(b.text);
+            blocks.add(b);
+        }
+        // 2) 只保留有价值的关键台词块：
+        //    有效字数>=6、时长 0.6~9.5 秒；两句保留台词之间留够 1 句解说的空间（>=4.4s）
+        List<DialogueBlock> keptBlocks = new ArrayList<>();
+        long lastKeptEnd = -10000;
+        for (DialogueBlock b : blocks) {
+            long dur = b.end - b.start;
+            if (b.han < 6 || dur < 600 || dur > 9500) continue;
+            if (b.start < lastKeptEnd + 4400L) continue; // 保证台词后有停顿、还能接上一句解说
+            // 如果其它台词原声太密（高潮段落），也少保留几句，把节奏交给原声+解说交替
+            keptBlocks.add(b);
+            lastKeptEnd = b.end;
+        }
+        if (keptBlocks.isEmpty()) return false;
+
+        // 3) 生成可供解说插入的空窗：片头、每句关键台词结束+450ms 之后到下一句关键台词前 -350ms、片尾
+        List<long[]> windows = new ArrayList<>();
+        long cursor = 300L;
+        for (DialogueBlock b : keptBlocks) {
+            long wEnd = b.start - 350L;
+            if (wEnd - cursor >= 950L) windows.add(new long[]{cursor, wEnd});
+            cursor = Math.max(cursor, b.end + 450L);
+        }
+        long tailEnd = targetMs - 350L;
+        if (tailEnd - cursor >= 950L) windows.add(new long[]{cursor, tailEnd});
+        if (windows.isEmpty()) return false;
+
+        // 4) 把解说句按画面锚点放进空窗里；密集对白/高潮窗口少放或不放
+        int n = texts.size();
+        long[] anchors = new long[n];
+        for (int i = 0; i < n; i++) {
+            long a = starts.get(i) == null ? -1L : starts.get(i);
+            if (a < 0) a = windows.get(0)[0] + Math.round((double) i * (tailEnd - windows.get(0)[0]) / Math.max(1, n));
+            anchors[i] = Math.max(200L, Math.min(targetMs - 400L, a));
+        }
+        // 预计算每个空窗里的原声密集度（高潮少解说；全程原声播放时解说保持静音）
+        double[] coverage = new double[windows.size()];
+        for (int w = 0; w < windows.size(); w++) {
+            long ws = windows.get(w)[0], we = windows.get(w)[1];
+            long cover = 0;
+            for (SpeechExtractor.Segment sg : sorted) {
+                long s0 = Math.max(ws, sg.startMs), e0 = Math.min(we, sg.endMs);
+                if (e0 > s0) cover += (e0 - s0);
+            }
+            coverage[w] = cover / (double) Math.max(1L, we - ws);
+        }
+        boolean[] placed = new boolean[n];
+        long[] newStart = new long[n];
+        long[] newEnd = new long[n];
+        int winIdx = 0;
+        int placedCount = 0;
+        for (int i = 0; i < n; i++) {
+            long a = anchors[i];
+            while (winIdx < windows.size() - 1 && windows.get(winIdx)[1] < a) winIdx++;
+            // 找第一个结束时间不早于锚点的空窗
+            int tryW = winIdx;
+            while (tryW < windows.size() && windows.get(tryW)[1] < a) tryW++;
+            if (tryW >= windows.size()) tryW = windows.size() - 1;
+            long ws = windows.get(tryW)[0], we = windows.get(tryW)[1];
+            // 计算该窗里已排入解说的末尾
+            long usedUntil = ws;
+            for (int j = 0; j < i; j++) {
+                if (placed[j] && newEnd[j] > usedUntil && newStart[j] >= ws && newStart[j] <= we) usedUntil = Math.max(usedUntil, newEnd[j] + 220L);
+            }
+            int placedInWin = 0;
+            for (int j = 0; j < i; j++) if (placed[j] && newStart[j] >= ws && newStart[j] <= we) placedInWin++;
+            int cap = coverage[tryW] >= 0.58 ? 0 : (coverage[tryW] >= 0.40 ? 1 : 2);
+            if (placedInWin >= cap) continue;
+            long est = Math.max(1100L, Math.min(9000L, Math.round(texts.get(i).length() * 1000.0 / cps)));
+            long minDur = Math.max(700L, Math.round(est * 0.78));
+            long desired = Math.max(ws, a);
+            long st = Math.max(usedUntil, desired);
+            if (st + minDur > we) {
+                long alt = Math.min(desired, we - minDur);
+                if (alt >= usedUntil) st = alt;
+                else continue; // 空窗不够，高潮/密集对白处直接少解说
+            }
+            placed[i] = true;
+            newStart[i] = st;
+            // 记录该空窗的最晚结束时间：配音若超时也必须在下一段保留台词开始前收住
+            newEnd[i] = we;
+            placedCount++;
+        }
+        if (placedCount < 2) return false;
+
+        // 5) 只保留已排入的解说句，回写列表与 JSON
+        List<JSONObject> newObjs = new ArrayList<>();
+        List<String> newTexts = new ArrayList<>();
+        List<Long> newStarts = new ArrayList<>();
+        List<Long> newEnds = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (!placed[i]) continue;
+            newObjs.add(segObjs.get(i));
+            newTexts.add(texts.get(i));
+            newStarts.add(newStart[i]);
+            newEnds.add(newEnd[i]);
+        }
+        segObjs.clear(); segObjs.addAll(newObjs);
+        texts.clear(); texts.addAll(newTexts);
+        starts.clear(); starts.addAll(newStarts);
+        ends.clear(); ends.addAll(newEnds);
+        return true;
+    }
 
     /** 把 AI 给的画面锚点排成顺滑时间线：锚点尽量不挪动；交叉式解说在句间和每 3 句后留出真实停顿，让原声透口气。 */
     private static void smoothAiTimeline(List<JSONObject> objs, List<String> texts, List<Long> starts, List<Long> ends,

@@ -281,7 +281,7 @@ public final class AudioMixer {
         int leadFrames = SR * Math.max(0, leadMs) / 1000;
         int gapFrames = SR * Math.max(0, gapMs) / 1000;
         int defaultTail = SR * Math.max(0, tailMs) / 1000;
-        int maxChars = vertical ? 10 : 16;
+        int maxChars = 13;
         List<short[]> stereos = new ArrayList<>();
         int contentFrames = leadFrames;
         for (int i = 0; i < segs.size(); i++) {
@@ -348,7 +348,7 @@ public final class AudioMixer {
         int leadFrames = SR * 80 / 1000;
         int gapFrames = SR * 120 / 1000;
         int tailFrames = SR * 380 / 1000;
-        int maxChars = vertical ? 10 : 16;
+        int maxChars = 13;
         int count = segs.size();
         List<short[]> stereos = new ArrayList<>();
         int[] starts = new int[count];
@@ -417,6 +417,12 @@ public final class AudioMixer {
      *                    这样“该不解说的地方”能听到原片台词或音乐，不再从头到尾一条旁白压到底。
      */
     public static void mixToM4a(File sourceVideo, short[] narrationStereo, int duckGainPct, File outM4a, CancelCheck cancel, boolean dynamicDuck) throws Exception {
+        mixToM4a(sourceVideo, narrationStereo, duckGainPct, outM4a, cancel, dynamicDuck, 82);
+    }
+
+    /** restorePct：旁白停顿、原声回弹时的原声音量百分比（AI 模式会调得很低，避免原声台词突然盖出来/重复）。 */
+    public static void mixToM4a(File sourceVideo, short[] narrationStereo, int duckGainPct, File outM4a, CancelCheck cancel,
+                                boolean dynamicDuck, int restorePct) throws Exception {
         int frames = narrationStereo.length / 2;
         short[] orig = null;
         if (duckGainPct > 0) {
@@ -431,6 +437,7 @@ public final class AudioMixer {
         }
         short[] mixed = new short[frames * 2];
         float duck = Math.max(0f, Math.min(1f, duckGainPct / 100f));
+        float restore = Math.max(0f, Math.min(1f, restorePct / 100f));
         double origFadeIn = SR * 0.25;
         double origFadeOut = SR * 0.9;
         double narrFadeOut = SR * 0.25;
@@ -452,7 +459,7 @@ public final class AudioMixer {
                 prev = on;
             }
         }
-        float duckState = 0.82f;
+        float duckState = restore;
         float attack = 1f - (float) Math.exp(-1.0 / (0.016 * SR));
         float release = 1f - (float) Math.exp(-1.0 / (0.160 * SR));
         for (int i = 0; i < frames; i++) {
@@ -470,7 +477,7 @@ public final class AudioMixer {
             if (orig != null && i < orig.length / 2) {
                 float env;
                 if (active != null) {
-                    float target = active[i] ? duck : 0.82f;
+                    float target = active[i] ? duck : restore;
                     if (target < duckState) duckState += (target - duckState) * attack;
                     else duckState += (target - duckState) * release;
                     env = duckState * (float) origFadeInFactor(i, origFadeIn, origFrames, origFadeOut);

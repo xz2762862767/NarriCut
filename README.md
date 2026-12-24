@@ -3,7 +3,7 @@
 **纯本地、离线运行的影视解说成片工具（Android，arm64）**  
 本地离线可用；可选填智谱等视觉模型 API Key 体验 AI 精准解说，也支持微软在线男声配音（联网）。上传一段视频，自动提取视频原声文案或识别画面内容，生成解说、配音、加字幕并渲染成片。
 
-> 当前版本：**v6.0.0**（versionCode 36，Android 8.0+，arm64-v8a）  
+> 当前版本：**v7.0.0**（versionCode 45，Android 8.0+，arm64-v8a）  
 > 开源协议：MIT（见 [LICENSE](LICENSE)）  
 > 作者 QQ：738631760　官方交流群：626563174
 
@@ -12,7 +12,7 @@
 ## 下载
 
 - **APK 安装包（约 340MB，内置离线语音识别与 4 套本地神经语音模型）**：  
-  [NarriCut-v6.0.0.apk](https://github.com/xz2762862767/NarriCut/releases/download/v6.0.0/NarriCut-v6.0.0.apk)  
+  [NarriCut-v7.0.0.apk](https://github.com/xz2762862767/NarriCut/releases/download/v7.0.0/NarriCut-v7.0.0.apk)  
   所有版本见 [Releases](https://github.com/xz2762862767/NarriCut/releases)。
 - **源码**：  
   `git clone https://github.com/xz2762862767/NarriCut.git`
